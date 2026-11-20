@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Web – Platform-Shock AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --p:#6d28d9;--p-50:#f5f3ff;--p-100:#ede9fe;--p-200:#ddd6fe;--p-700:#5b21b6;
+    --ink:#1e1b4b;--muted:#64748b;--line:#e5e7eb;--bg:#f7f6fb;--card:#fff;
+    --g1:#7c3aed;--g2:#0ea5e9;--g3:#f59e0b;--g4:#ef4444;--g5:#10b981;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.55}
+  .wrap{max-width:1200px;margin:0 auto;padding:48px 16px 80px}
+  header h1{font-size:clamp(28px,4vw,40px);margin:0 0 8px;letter-spacing:-.02em;line-height:1.15}
+  header p{color:var(--muted);margin:0;max-width:70ch}
+  .tag{display:inline-block;background:var(--p-100);color:var(--p-700);font-weight:600;font-size:12px;padding:4px 10px;border-radius:99px;margin-bottom:16px}
+  .legend{display:flex;flex-wrap:wrap;gap:8px 20px;margin:24px 0 40px;font-size:13px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:12px;height:12px;border-radius:4px;display:inline-block}
+
+  .stage{position:relative;background:var(--card);border-radius:20px;padding:24px;box-shadow:0 1px 2px rgba(30,27,75,.06),0 4px 16px rgba(30,27,75,.04);border-left:6px solid var(--c)}
+  .stage-h{display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+  .stage-n{background:var(--c);color:#fff;font-weight:700;border-radius:10px;padding:4px 10px;font-size:13px}
+  .stage-h h2{font-size:18px;margin:0}
+  .stage-h small{color:var(--muted)}
+  .steps{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+  .step{flex:1 1 200px;background:var(--bg);border-radius:14px;padding:16px;position:relative;min-width:200px}
+  .step b{display:block;font-size:14px;margin-bottom:4px}
+  .step p{margin:0;font-size:13px;color:var(--muted)}
+  .step .mods{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .mod{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:var(--p-100);color:var(--p-700)}
+  .mod.tn{background:#fef3c7;color:#92400e}
+  .mod.scr{background:#e0f2fe;color:#075985}
+  .arrow{align-self:center;color:var(--c);font-size:22px;font-weight:700;padding:0 2px}
+  .down{display:flex;justify-content:center;padding:8px 0;color:#a8a3c7;font-size:26px;line-height:1}
+  .branch{margin-top:12px;font-size:12.5px;background:#fff;border:1px dashed var(--p-200);border-radius:10px;padding:8px 10px;color:var(--ink)}
+  .branch em{font-style:normal;font-weight:600;color:var(--p-700)}
+  .db{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+  .db div{display:flex;align-items:center;gap:8px;font-size:12.5px;background:#f0fdf4;color:#065f46;border-radius:10px;padding:8px 12px}
+  .loop{margin-top:32px;background:linear-gradient(135deg,var(--p-700),var(--p));color:#fff;border-radius:20px;padding:24px}
+  .loop h3{margin:0 0 12px;font-size:17px}
+  .loop ul{margin:0;padding-left:20px}
+  .loop li{margin:6px 0}
+  .notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:32px}
+  .note{background:var(--card);border-radius:16px;padding:20px;box-shadow:0 1px 2px rgba(30,27,75,.06)}
+  .note h4{margin:0 0 8px;font-size:15px}
+  .note ul{margin:0;padding-left:18px;color:var(--muted);font-size:13.5px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;background:var(--card);border-radius:16px;overflow:hidden;margin-top:16px}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
+  th{background:var(--p-50);font-weight:600}
+  a{color:var(--p-700)}
+  .cta{display:inline-flex;margin-top:24px;background:var(--p);color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:12px}
+  @media (max-width:700px){.arrow{transform:rotate(90deg);width:100%;text-align:center}.step{min-width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="tag">Phần 3 · Flow hoạt động chi tiết</span>
+    <h1>Flow Web – PLATFORM-SHOCK AI</h1>
+    <p>Nền tảng AI đa sàn (Shopee · TikTok Shop · Lazada): từ đăng ký → nhập dữ liệu → theo dõi chính sách → phân tích tác động SKU → mô phỏng, phân bổ → đề xuất & theo dõi kết quả.</p>
+  </header>
+
+  <div class="legend">
+    <span><i style="background:var(--p-100)"></i>Module (M1–M4)</span>
+    <span><i style="background:#fef3c7"></i>Tính năng chính (TN1–TN3)</span>
+    <span><i style="background:#e0f2fe"></i>Màn hình trên web</span>
+    <span><i style="background:#f0fdf4"></i>Dữ liệu lưu trữ</span>
+  </div>
+
+  <!-- GĐ1 -->
+  <section class="stage" style="--c:var(--g1)">
+    <div class="stage-h"><span class="stage-n">GĐ 1</span><h2>Đăng ký & thiết lập tài khoản</h2><small>User Registration · Multi-platform Integration</small></div>
+    <div class="steps">
+      <div class="step"><b>B1. Đăng ký / Đăng nhập</b><p>Email + mật khẩu hoặc Google. Đăng ký nhập thêm tên doanh nghiệp.</p>
+        <div class="mods"><span class="mod">M1</span><span class="mod scr">Màn Login</span></div>
+        <div class="branch">Có tài khoản? <em>Có</em> → Đăng nhập · <em>Chưa</em> → Đăng ký. Đăng nhập lần đầu → B2</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B2. Thiết lập thông tin kinh doanh</b><p>Thông tin công ty, ngành hàng, tick sàn đang bán, số shop. ≥2 shop → mã shop tự sinh: <code>ABC-NGA-SHO-001</code>.</p>
+        <div class="mods"><span class="mod">M2</span><span class="mod scr">Wizard bước 1–2</span></div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B3. Kết nối gian hàng</b><p>MVP: dùng file mẫu / dữ liệu mô phỏng. Giai đoạn 2: kết nối API sàn.</p>
+        <div class="mods"><span class="mod scr">Wizard bước 3</span></div>
+        <div class="branch">Tài liệu nhảy từ B2 → B4; bước này lấy từ ảnh wizard (“Kết nối gian hàng”).</div></div>
+    </div>
+  </section>
+  <div class="down">↓</div>
+
+  <!-- GĐ2 -->
+  <section class="stage" style="--c:var(--g2)">
+    <div class="stage-h"><span class="stage-n">GĐ 2</span><h2>Thu thập & phân tích dữ liệu</h2><small>Data Collection · AI Business Analysis</small></div>
+    <div class="steps">
+      <div class="step"><b>B4. Nhập dữ liệu kinh doanh</b><p>Upload Excel/CSV: sản phẩm, chi phí, marketing, kho, chất lượng đơn. Hệ thống <b>chuẩn hóa</b> tên cột khác nhau giữa các sàn.</p>
+        <div class="mods"><span class="mod">M3</span><span class="mod scr">Wizard bước 4 · Quản lý SKU</span></div>
+        <div class="branch">File lỗi / thiếu cột → báo lỗi, tải lại file</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B5. AI phân tích kinh doanh</b><p>Doanh thu, lợi nhuận từng SKU/sàn; SKU lãi cao – thấp – lỗ; hiệu quả QC/KM; tồn kho.</p>
+        <div class="mods"><span class="mod">M3</span><span class="mod">M4</span><span class="mod scr">Dashboard tổng quan</span></div></div>
+    </div>
+    <div class="db"><div>🗄️ Baseline kinh doanh (mốc so sánh khi chính sách đổi)</div><div>🧭 Main screen 2 khu vực: Menu + Account | View tính năng</div></div>
+  </section>
+  <div class="down">↓</div>
+
+  <!-- GĐ3 -->
+  <section class="stage" style="--c:var(--g3)">
+    <div class="stage-h"><span class="stage-n">GĐ 3</span><h2>Theo dõi & so sánh chính sách đa sàn</h2><small>Policy Intelligence</small></div>
+    <div class="steps">
+      <div class="step"><b>B6. Thu thập chính sách</b><p>Admin chủ động import từ nguồn chính thức + user upload văn bản. AI trích xuất: loại phí, mức phí, ngành, ngày hiệu lực, trạng thái.</p>
+        <div class="mods"><span class="mod scr">So sánh chính sách › Thư viện</span></div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B7. So sánh chính sách</b><p>Listbox chọn sàn, nhóm chính sách, ngành → bảng so sánh giống/khác, điều kiện, hiệu lực. AI tính <b>tổng chi phí thực tế</b>, không kết luận theo 1 mức phí.</p>
+        <div class="mods"><span class="mod tn">TN1</span><span class="mod scr">So sánh chính sách</span></div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B8. Cảnh báo thay đổi</b><p>Có chính sách mới/điều chỉnh → thông báo “yêu cầu cập nhật”.</p>
+        <div class="mods"><span class="mod scr">Cảnh báo & thông báo</span></div>
+        <div class="branch">Nhấn “Xem tác động” → nhảy tới B9</div></div>
+    </div>
+    <div class="db"><div>🗄️ Database chính sách: giữ <b>chính sách cũ gần nhất + mới</b> (RAG – dự kiến)</div></div>
+  </section>
+  <div class="down">↓</div>
+
+  <!-- GĐ4 -->
+  <section class="stage" style="--c:var(--g4)">
+    <div class="stage-h"><span class="stage-n">GĐ 4</span><h2>Phân tích tác động & tối ưu lợi nhuận</h2><small>SKU Impact · Profit Comparison · Optimization · Allocation</small></div>
+    <div class="steps">
+      <div class="step"><b>B9. Tác động từng SKU</b><p>Bảng: giá hiện tại | biên LN hiện tại | biên LN mới | giá mới để giữ biên LN.</p>
+        <div class="mods"><span class="mod tn">TN2</span><span class="mod scr">Phân tích lợi nhuận › Tác động</span></div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B10. So sánh LN đa sàn</b><p>Cùng SKU trên 3 sàn: doanh thu, giá vốn, phí sàn, QC, KM, vận hành, LN ròng.</p>
+        <div class="mods"><span class="mod tn">TN3</span><span class="mod scr">Phân tích lợi nhuận › Đa sàn</span></div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B11. Mô phỏng chiến lược</b><p>4 kịch bản: giữ giá · tăng giá bù phí · chỉnh KM/QC · đẩy bán trước hiệu lực (Flash Sale) + What-if tùy chỉnh.</p>
+        <div class="mods"><span class="mod scr">Mô phỏng chiến lược</span></div>
+        <div class="branch">Chọn 1 kịch bản → gợi ý bước tiếp theo → đưa vào đề xuất</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B12. Phân bổ đa sàn</b><p>Ưu tiên sàn theo LN dự kiến × nhu cầu; phân bổ tồn kho, ngân sách QC/KM trong giới hạn.</p>
+        <div class="mods"><span class="mod scr">Phân bổ đa sàn</span></div></div>
+    </div>
+  </section>
+  <div class="down">↓</div>
+
+  <!-- GĐ5 -->
+  <section class="stage" style="--c:var(--g5)">
+    <div class="stage-h"><span class="stage-n">GĐ 5</span><h2>Đề xuất & theo dõi kết quả</h2><small>AI Recommendation · Performance Tracking</small></div>
+    <div class="steps">
+      <div class="step"><b>B13. Báo cáo & đề xuất</b><p>Tổng hợp: chính sách, SKU bị ảnh hưởng, chiến lược, phân bổ. Người bán <b>Chấp nhận / Từ chối / Điều chỉnh</b>.</p>
+        <div class="mods"><span class="mod scr">Đề xuất & theo dõi</span></div>
+        <div class="branch">Điều chỉnh → quay lại B11 mô phỏng lại</div></div>
+      <span class="arrow">→</span>
+      <div class="step"><b>B14. Theo dõi hiệu quả thực tế</b><p>Thu dữ liệu mới, so thực tế vs dự báo, phát hiện SKU giảm hiệu quả.</p>
+        <div class="mods"><span class="mod scr">Đề xuất & theo dõi › Hiệu quả</span></div></div>
+    </div>
+  </section>
+
+  <div class="loop">
+    <h3>↻ Các vòng lặp trong hệ thống</h3>
+    <ul>
+      <li><b>B14 → B5:</b> dữ liệu thực tế cập nhật baseline & cải thiện mô hình dự báo.</li>
+      <li><b>B8 → B9:</b> mỗi lần chính sách đổi, tự chạy lại phân tích tác động SKU.</li>
+      <li><b>B13 (Điều chỉnh) → B11:</b> người bán chỉnh giả định, mô phỏng lại.</li>
+      <li><b>Trợ lý AI & Lịch sử:</b> truy cập từ mọi màn hình (hỏi đáp chính sách, chi phí, đề xuất).</li>
+    </ul>
+  </div>
+
+  <div class="notes">
+    <div class="note"><h4>Nguyên tắc tính toán</h4><ul><li>Doanh thu, chi phí, LN, giá hòa vốn: <b>công thức xác định</b>, không để LLM tự tính.</li><li>Giá giữ LN: P = (giá vốn + chi phí cố định + LN mục tiêu) / (1 − % phí).</li><li>AI: trích xuất chính sách, dự báo, diễn giải đề xuất.</li></ul></div>
+    <div class="note"><h4>Điểm cần nhóm chốt</h4><ul><li>Tài liệu thiếu “Bước 3” → đề xuất = Kết nối gian hàng.</li><li>Tài liệu ghi Menu “bên phải”, ảnh mẫu đặt bên trái → UI theo ảnh (trái).</li><li>Admin import chính sách: cần màn quản trị riêng (chưa có trong flow).</li></ul></div>
+    <div class="note"><h4>Phạm vi MVP</h4><ul><li>Dữ liệu file mẫu / mô phỏng có gắn nhãn.</li><li>So sánh chính sách, tác động SKU, LN đa sàn, mô phỏng.</li><li>API sàn, giá đối thủ: Giai đoạn 2.</li></ul></div>
+  </div>
+
+  <h3 style="margin-top:40px">Ánh xạ bước → màn hình</h3>
+  <table>
+    <tr><th>Menu</th><th>Bước</th><th>Module</th></tr>
+    <tr><td>Đăng nhập / Đăng ký</td><td>B1</td><td>M1</td></tr>
+    <tr><td>Wizard thiết lập (5 bước)</td><td>B2, B3, B4</td><td>M2, M3</td></tr>
+    <tr><td>Tổng quan</td><td>B5</td><td>M4</td></tr>
+    <tr><td>Quản lý doanh nghiệp · Quản lý SKU</td><td>B2, B4</td><td>M2, M3</td></tr>
+    <tr><td>So sánh chính sách</td><td>B6, B7</td><td>TN1</td></tr>
+    <tr><td>Phân tích lợi nhuận</td><td>B9, B10</td><td>TN2, TN3</td></tr>
+    <tr><td>Mô phỏng chiến lược</td><td>B11</td><td>–</td></tr>
+    <tr><td>Phân bổ đa sàn</td><td>B12</td><td>–</td></tr>
+    <tr><td>Cảnh báo & thông báo</td><td>B8</td><td>–</td></tr>
+    <tr><td>Đề xuất & theo dõi</td><td>B13, B14</td><td>–</td></tr>
+    <tr><td>Trợ lý AI · Lịch sử hoạt động</td><td>Toàn hệ thống</td><td>–</td></tr>
+  </table>
+  <a class="cta" href="index.html">Mở giao diện web →</a>
+</div>
+</body>
+</html>

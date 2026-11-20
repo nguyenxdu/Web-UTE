@@ -1,0 +1,12 @@
+# .NET build output
+bin/
+obj/
+*.user
+.vs/
+# Local database / test artefacts
+*.db
+*.db-shm
+*.db-wal
+TestResults/
+# Secrets
+.env
