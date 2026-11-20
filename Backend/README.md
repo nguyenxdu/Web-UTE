@@ -2,7 +2,7 @@
 
 Backend cho website **PLATFORM-SHOCK AI**: nền tảng giúp nhà bán hàng theo dõi chính sách phí của
 Shopee / TikTok Shop / Lazada, dự báo tác động tới từng SKU và đề xuất cách ứng phó **trước khi**
-chính sách có hiệu lực. Đặc tả gốc: `../VÒNG 1.docx` (mục *FLOW WEB*). Frontend: các file `.html/.js/.css` ở thư mục gốc repo.
+chính sách có hiệu lực. Đặc tả gốc: `../VÒNG 1.docx` (mục *FLOW WEB*). Database: **PostgreSQL**. Frontend (`.html/.js/.css` ở gốc repo) gọi toàn bộ API dưới đây – dữ liệu không còn nằm trên trình duyệt.
 
 > Mọi phép tính tiền (phí, lợi nhuận, giá hòa vốn) là **công thức xác định**, không giao cho mô hình
 > ngôn ngữ. "AI" chỉ trích xuất văn bản, mô phỏng và đề xuất – người bán quyết định cuối cùng.
@@ -40,7 +40,7 @@ Mỗi doanh nghiệp là một **tenant** riêng: SKU, biểu phí, đề xuất
 
 ```
 Backend/
-├── Dockerfile, docker-compose.yml, .env.example   # Build & deploy
+├── Dockerfile                                     # Image API + frontend (compose ở gốc repo: ../docker-compose.yml)
 ├── PlatformShock.slnx                             # Solution
 ├── src/PlatformShock.Api/
 │   ├── Program.cs              # Khởi động: DI, DB, JWT, rate-limit, static frontend, map endpoint
@@ -49,7 +49,7 @@ Backend/
 │   │   ├── Platforms.cs        # Mã sàn SHO/TTK/LAZ, hệ số QC, nhóm chính sách, loại phí
 │   │   └── Entities.cs         # Entity DB: User, Company, Industry, Sku, PlatformPolicy, PolicyDoc...
 │   ├── Data/
-│   │   ├── AppDbContext.cs     # EF Core SQLite, cột JSON cho Dictionary/FeeSet
+│   │   ├── AppDbContext.cs     # EF Core PostgreSQL (Npgsql), cột JSON cho Dictionary/FeeSet
 │   │   └── SeedData.cs         # Dữ liệu mô phỏng (giống frontend data.js)
 │   ├── Contracts/Requests.cs   # Request DTO + validation (DataAnnotations)
 │   ├── Services/
@@ -73,7 +73,8 @@ Backend/
 └── tests/PlatformShock.Tests/
     ├── AnalysisTests.cs        # Công thức (đối chiếu ví dụ docx + frontend)
     ├── ImportAndExtractTests.cs# CSV/XLSX/docx + trích xuất chính sách
-    └── ApiTests.cs             # End-to-end toàn bộ flow qua HTTP
+    ├── ApiTests.cs             # End-to-end toàn bộ API qua HTTP trên PostgreSQL thật
+└── tests/PlatformShock.UiTests/UiFlowTests.cs  # Test giao diện trên trình duyệt Edge thật (Playwright)
 ```
 
 Luồng một request: **Endpoint** (xác thực, validate, đọc DB) → `Portfolio.LoadAsync` → **Analysis** (tính thuần) → JSON.
@@ -95,16 +96,17 @@ Mô phỏng nhu cầu: tuyến tính theo độ co giãn giá (mặc định −
 
 ---
 
-## 4. Chạy local
+## 4. Chạy
 
-Yêu cầu: .NET SDK 10+.
+**Nhanh nhất (gốc repo):** `docker compose up -d --build` → http://localhost:8080, hoặc double-click `start.cmd`. Xem `../README.md`.
 
+**Chạy dev bằng .NET** (cần .NET SDK 10 + PostgreSQL ở `localhost:5432`, user/mật khẩu `postgres`):
 ```bash
 cd Backend
 dotnet run --project src/PlatformShock.Api --urls http://localhost:5080
 ```
-- Mở http://localhost:5080 → frontend; http://localhost:5080/api → thông tin API; `/openapi/v1.json` → tài liệu API.
-- Môi trường Development tự dùng JWT key dev, DB `src/PlatformShock.Api/data/platformshock.db`.
+- Mở http://localhost:5080 → giao diện; `/api` → thông tin API; `/openapi/v1.json` → tài liệu API.
+- Database `platformshock` được tạo tự động khi khởi động. Đổi chuỗi kết nối bằng biến `ConnectionStrings__Default`.
 - Tài khoản demo (dữ liệu mẫu, đã onboard): `demo@platformshock.ai` / `demo123` hoặc `POST /api/auth/demo`.
 
 Gọi API mẫu:
@@ -116,59 +118,57 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 curl -H "Authorization: Bearer $TOKEN" -F "file=@du-lieu.csv" localhost:5080/api/data/upload
 ```
 
+### Frontend ↔ API
+`app.js` là SPA hash-router: mỗi trang có hàm `LOAD.<trang>` gọi API rồi `VIEWS.<trang>` vẽ HTML; mọi thao tác (đăng ký, onboarding, upload, xác nhận chính sách, quyết định đề xuất, nhập số thực tế, chat...) gọi API qua hàm `api()`. Trình duyệt chỉ lưu token đăng nhập (`localStorage.psai_token`). Mở `index.html` trực tiếp bằng `file://` sẽ gọi `http://localhost:8080`.
+
 ## 5. Kiểm thử
 
 ```bash
 cd Backend
-dotnet test          # 42 test: unit (công thức, import, trích xuất) + integration (toàn bộ API)
+dotnet test                                  # 42 test: unit + integration trên PostgreSQL thật
+# Test giao diện (cần app đang chạy + Microsoft Edge):
+dotnet test tests/PlatformShock.UiTests      # mặc định http://localhost:5080, đổi bằng PSAI_UI_URL
 ```
-Integration test dùng `WebApplicationFactory` + SQLite tạm, chạy API thật qua HTTP.
+- Integration test dùng `WebApplicationFactory`; mỗi lớp test tạo một database tạm trên Postgres rồi xóa (server lấy từ `PSAI_TEST_PG`, mặc định `Host=localhost;Username=postgres;Password=postgres`).
+- UI test (Playwright điều khiển Edge headless) đi hết luồng người dùng: đăng ký → onboarding 5 bước → dashboard → upload CSV → so sánh chính sách → AI trích xuất + xác nhận → tác động SKU/TN3 → mô phỏng → thêm đề xuất → chấp nhận đề xuất → nhập số thực tế → phân bổ → cảnh báo → trợ lý → lịch sử → đăng xuất/đăng nhập; và fail nếu có bất kỳ lỗi JS hoặc HTTP ≥ 400 ngoài dự kiến.
 
-## 6. Build & deploy bằng Docker
+## 6. Docker
 
-```bash
-cd Backend
-cp .env.example .env            # đổi JWT_KEY thành chuỗi ngẫu nhiên ≥ 32 ký tự
-docker compose up -d --build
-# → http://localhost:8080
-```
-- Image 2 stage (sdk → aspnet), chạy user không phải root, cổng 8080.
-- Frontend được copy vào `/app/frontend`; chỉ phục vụ file `.html/.js/.css` cấp gốc (không lộ mã nguồn/DB).
-- Dữ liệu SQLite trong volume `psai-data` (`/app/data`), không mất khi xóa container.
-- Thiếu `JWT_KEY` → compose báo lỗi; app production cũng từ chối khởi động nếu key < 32 ký tự.
+`../docker-compose.yml` gồm 2 service:
+- **db**: `postgres:17-alpine`, healthcheck, volume `pgdata`; không mở cổng ra ngoài.
+- **api**: build từ `Backend/Dockerfile` (2 stage sdk → aspnet, user không phải root, cổng 8080), chờ db healthy, phục vụ luôn frontend tại `/`; volume `appdata` giữ khóa JWT tự sinh.
 
-Không dùng compose:
-```bash
-docker build -f Backend/Dockerfile -t platform-shock-ai .      # chạy ở GỐC repo
-docker run -d -p 8080:8080 -e Auth__JwtKey=<key-32-ky-tu> -v psai-data:/app/data platform-shock-ai
-```
-
-### Biến cấu hình
-
-| Biến môi trường | Ý nghĩa | Mặc định |
+| Biến (file `.env` cạnh docker-compose.yml, tùy chọn) | Ý nghĩa | Mặc định |
 |---|---|---|
-| `Auth__JwtKey` | Khóa ký JWT (**bắt buộc**, ≥32 ký tự) | — |
-| `Auth__GoogleClientId` | Client ID Google OAuth; trống = tắt đăng nhập Google (API trả 501) | trống |
+| `PORT` | Cổng truy cập | `8080` |
+| `POSTGRES_PASSWORD` | Mật khẩu DB nội bộ | `platformshock` |
+| `JWT_KEY` | Khóa ký JWT (≥32 ký tự); trống = tự sinh và lưu trong volume | trống |
+| `GOOGLE_CLIENT_ID` | Bật nút đăng nhập Google | trống (tắt) |
+
+Cấu hình ứng dụng (biến môi trường kiểu `Section__Key`):
+
+| Biến | Ý nghĩa | Mặc định |
+|---|---|---|
+| `ConnectionStrings__Default` | Chuỗi kết nối PostgreSQL | `Host=localhost;Port=5432;Database=platformshock;Username=postgres;Password=postgres` |
+| `Auth__JwtKey` / `Auth__KeyFile` | Khóa JWT / file lưu khóa tự sinh | trống / `data/jwt.key` |
+| `Auth__GoogleClientId` | Client ID Google OAuth | trống |
 | `Auth__SeedDemoUser` | Tạo tài khoản demo khi khởi động | `true` |
-| `Auth__TokenHours` | Hạn token | `24` |
-| `ConnectionStrings__Default` | Chuỗi kết nối SQLite | `Data Source=data/platformshock.db` |
-| `Frontend__Path` | Thư mục frontend để phục vụ tĩnh | trống (container: `/app/frontend`) |
-| `Cors__Origins__0..n` | Origin được phép gọi API (khi frontend chạy domain khác) | trống |
-| `RateLimit__AuthPerMinute` | Giới hạn request `/api/auth/*` mỗi IP/phút | `10` |
+| `Frontend__Path` | Thư mục frontend phục vụ tĩnh | Development: gốc repo · container: `/app/frontend` |
+| `RateLimit__AuthPerMinute` | Giới hạn đăng nhập/đăng ký mỗi IP/phút | `10` |
 
 ---
 
 ## 7. Trạng thái & việc tiếp theo (lưu context)
 
 **Trạng thái (20/11/2026):**
-- Backend hoàn chỉnh theo flow docx, build sạch không warning, **42/42 test pass**.
-- Bản publish Release đã chạy thử với cấu hình production (như trong container): health, frontend, demo, dashboard, mô phỏng, trợ lý đều OK, số liệu khớp frontend.
-- Docker Desktop đã cài, WSL2 đã bật nhưng **máy cần khởi động lại** (và bật Virtualization trong BIOS nếu chưa) thì Docker engine mới chạy. Sau khi reboot: `cd Backend && cp .env.example .env && docker compose up -d --build`.
+- Database: **PostgreSQL** (EF Core Npgsql). Frontend đã **nối hoàn toàn với API**, bỏ dữ liệu giả trong `data.js`.
+- 42/42 test API (trên Postgres thật) + 2/2 test giao diện trên Edge đều pass. `start.ps1` (nhánh .NET) đã chạy thử và test UI pass trên bản đó.
+- Lỗi đã phát hiện nhờ test UI và đã sửa: rate-limit áp nhầm cho `/api/auth/me` (gây 429 khi dùng bình thường), crash khi chưa tải được phiên, tab đăng ký còn giữ sau khi đăng xuất, thiếu favicon.
+- Docker Desktop đã cài nhưng trên máy phát triển **cần khởi động lại máy** (và bật Virtualization trong BIOS nếu chưa) thì engine mới chạy; `docker compose config` đã kiểm tra hợp lệ, image chưa được build thực tế trên máy này.
 
-**Chưa làm / hướng mở rộng:**
-1. **Nối frontend với API**: `app.js` hiện vẫn tính bằng dữ liệu `data.js` + `localStorage`. Mỗi hàm frontend đã có endpoint tương ứng ở bảng mục 1 (VD `impactRows()` → `GET /api/analysis/impact`, `simulate()` → `POST /api/analysis/simulate`, `answer()` → `POST /api/assistant/ask`, `A.onFile` → `POST /api/data/upload`).
-2. Trợ lý AI & trích xuất chính sách đang dùng luật/regex (chạy offline). Thay bằng LLM + RAG trên thư viện chính sách, giữ nguyên contract `PolicyExtraction`.
-3. Mô hình cầu tuyến tính → mô hình dự báo ML khi có dữ liệu thật; phân bổ tỉ lệ → bài toán tối ưu có ràng buộc (LP).
-4. Mỗi sàn hiện chỉ có 1 phiên bản phí chờ hiệu lực; cần danh sách phiên bản nếu nhiều đợt thay đổi chồng nhau.
-5. `EnsureCreated` → EF Migrations khi cần nâng cấp schema mà giữ dữ liệu; SQLite → PostgreSQL khi nhiều người dùng.
-6. Kết nối API chính thức của sàn (Giai đoạn 2), đọc PDF chính sách, theo dõi giá đối thủ.
+**Hướng mở rộng:**
+1. Trợ lý AI & trích xuất chính sách đang dùng luật/regex (offline). Thay bằng LLM + RAG trên thư viện chính sách, giữ nguyên contract `PolicyExtraction`.
+2. Mô hình cầu tuyến tính → mô hình dự báo ML khi có dữ liệu thật; phân bổ tỉ lệ → bài toán tối ưu có ràng buộc (LP).
+3. Mỗi sàn chỉ có 1 phiên bản phí chờ hiệu lực; cần danh sách phiên bản nếu nhiều đợt thay đổi chồng nhau.
+4. `EnsureCreated` → EF Migrations khi cần nâng cấp schema mà giữ dữ liệu.
+5. Kết nối API chính thức của sàn (Giai đoạn 2), đọc PDF chính sách, theo dõi giá đối thủ.

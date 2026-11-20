@@ -1,154 +1,92 @@
-/* PLATFORM-SHOCK AI – frontend (vanilla JS, hash router). Dữ liệu mô phỏng trong data.js. */
+/* PLATFORM-SHOCK AI – frontend (vanilla JS, hash router).
+   Mọi dữ liệu và tính toán lấy từ backend .NET (/api/...). Trình duyệt chỉ lưu token đăng nhập. */
 'use strict';
 
 // ---------- Helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const js = v => esc(JSON.stringify(v));             // tham số an toàn cho onclick="A.x(${js(v)})"
 const fmt = n => (n == null || !isFinite(n)) ? '—' : Math.round(n).toLocaleString('vi-VN') + 'đ';
-const fmtN = n => Math.round(n).toLocaleString('vi-VN');
-const fmtM = n => (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' tr';
+const fmtN = n => (n == null || !isFinite(n)) ? '—' : Math.round(n).toLocaleString('vi-VN');
+const fmtM = n => (n == null || !isFinite(n)) ? '—' : (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' tr';
 const pct = (x, d = 1) => (x == null || !isFinite(x)) ? '—' : (x * 100).toFixed(d).replace('.', ',') + '%';
+const fdate = iso => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—';
 const ic = (n, cls = '') => `<i data-lucide="${n}" class="${cls}"></i>`;
-const plat = p => `<span class="plat ${p}"><span class="dot"></span>${PLATFORMS[p].name}</span>`;
+const plat = p => PLATFORMS[p] ? `<span class="plat ${p}"><span class="dot"></span>${PLATFORMS[p].name}</span>` : esc(p);
+const pname = p => PLATFORMS[p] ? PLATFORMS[p].name : p;
 const pad = n => String(n).padStart(3, '0');
 const sum = a => a.reduce((x, y) => x + y, 0);
-const skuBy = id => SKUS.find(s => s.sku === id);
 
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
-// ---------- State (localStorage, best-effort) ----------
-const DEFAULT_STATE = {
-  auth: false, onboarded: false,
-  user: { name: 'Nguyễn Thị Trâm', email: '' },
-  company: { name: 'Công ty TNHH ABC Việt Nam', code: 'ABC', scale: 'Doanh nghiệp vừa và nhỏ', tax: '0312345678' },
-  industries: [
-    { code: 'NGA', name: 'Thời trang', plats: { SHO: 2, LAZ: 3, TTK: 1 } },
-    { code: 'NGB', name: 'Mỹ phẩm', plats: { SHO: 2, LAZ: 1, TTK: 2 } },
-  ],
-  connected: false, dataFile: null, read: [], recs: {}, custom: [], chat: [], activity: [],
+// ---------- API client ----------
+// Mở bằng file:// thì gọi máy chủ local; còn lại dùng cùng origin (backend phục vụ luôn frontend).
+const API = location.protocol === 'file:' ? 'http://localhost:8080' : '';
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* storage bị chặn */ } },
 };
-let S;
-try { S = Object.assign({}, DEFAULT_STATE, JSON.parse(localStorage.getItem('psai') || '{}')); } catch (e) { S = Object.assign({}, DEFAULT_STATE); }
-function save() { try { localStorage.setItem('psai', JSON.stringify(S)); } catch (e) { /* storage có thể bị chặn */ } }
-function log(text) { S.activity.unshift({ t: new Date().toLocaleString('vi-VN'), text }); S.activity = S.activity.slice(0, 50); save(); }
+let TOKEN = store.get('psai_token');
 
-// UI state không cần lưu
+async function api(path, opt = {}) {
+  const o = { method: opt.method || (opt.body !== undefined || opt.form ? 'POST' : 'GET'), headers: {} };
+  if (TOKEN) o.headers.Authorization = 'Bearer ' + TOKEN;
+  if (opt.form) o.body = opt.form;
+  else if (opt.body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(opt.body); }
+  let r;
+  try { r = await fetch(API + path, o); } catch (e) { throw new Error('Không kết nối được máy chủ. Hãy kiểm tra backend đang chạy.'); }
+  if (r.status === 401 && TOKEN) { signOut(); throw new Error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'); }
+  if (!r.ok) {
+    let m = 'Lỗi ' + r.status;
+    try {
+      const j = await r.json();
+      m = j.detail || j.message || (j.errors ? Object.values(j.errors).flat().join(' · ') : j.title) || m;
+      if (j.missingRequired && j.missingRequired.length) m += ' Thiếu cột: ' + j.missingRequired.join(', ') + '.';
+      if (j.warnings && j.warnings.length) m += ' ' + j.warnings.slice(0, 2).join(' ');
+    } catch (e) { /* không phải JSON */ }
+    if (r.status === 429) m = 'Thao tác quá nhanh, vui lòng thử lại sau ít phút.';
+    throw new Error(m);
+  }
+  if (opt.blob) return r.blob();
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+const post = (p, body) => api(p, { method: 'POST', body: body === undefined ? {} : body });
+const put = (p, body) => api(p, { method: 'PUT', body });
+const del = p => api(p, { method: 'DELETE' });
+
+// ---------- Phiên làm việc ----------
+// SES: thông tin dùng chung mọi trang (người dùng, doanh nghiệp, danh sách SKU, số thông báo chưa đọc)
+let SES = null;
+async function loadSession() {
+  const [me, co] = await Promise.all([api('/api/auth/me'), api('/api/company')]);
+  SES = { me, co, skus: null, unread: 0 };
+}
+async function refreshCompany() { SES.co = await api('/api/company'); }
+async function ensureSkus(force) { if (force || !SES.skus) SES.skus = await api('/api/skus'); return SES.skus; }
+const INDS = () => Object.fromEntries((SES ? SES.co.industries : []).map(i => [i.code, i.name]));
+const indName = c => INDS()[c] || c;
+function signIn(res) {
+  TOKEN = res.token; store.set('psai_token', TOKEN); SES = null; ui.coEdit = null; ui.upload = null;
+  nav(res.onboarded ? '#/dashboard' : '#/onboarding/1');
+}
+function signOut() { TOKEN = null; store.set('psai_token', null); SES = null; ui.authTab = 'login'; }
+
+// UI state (không cần lưu) + dữ liệu trang đang xem (D)
 const ui = {
+  authTab: 'login', authBusy: false, cfg: null,
   impactPlat: 'ALL', impactInd: 'ALL', impactSort: 'delta',
-  cmpSku: SKUS[0].sku, cmpWhich: 'next',
-  polPlats: ['SHO', 'TTK', 'LAZ'], polGroups: POLICY_GROUPS.slice(0, 3), polInd: 'NGB', polPrice: 200000, polTab: 'compare',
-  simSku: SKUS[0].sku, simPlat: 'SHO', simPick: null, elastic: -1.3, wi: { price: 0, voucher: 0, ads: 0, fee: 0 },
+  cmpSku: null, cmpWhich: 'next',
+  polPlats: ['SHO', 'TTK', 'LAZ'], polGroups: POLICY_GROUPS.slice(0, 3), polInd: null, polPrice: 200000, polTab: 'compare', polDoc: null,
+  simSku: null, simPlat: 'SHO', simPick: null, elastic: -1.3, wi: { price: 0, voucher: 0, ads: 0, fee: 0 },
   adsBudget: 60000000, promoBudget: 30000000, capacity: 400,
-  reportTab: 'recs', histTab: 'policy', skuQ: '', skuInd: 'ALL', profitTab: 'impact', upload: null,
+  reportTab: 'recs', histTab: 'policy', skuQ: '', skuInd: 'ALL', profitTab: 'impact', upload: null, coEdit: null,
 };
+let D = {};
 let charts = [];
-
-// ---------- Tính toán xác định (không giao cho LLM) ----------
-function pol(p, which) { return which === 'next' && POLICIES[p].next ? POLICIES[p].next : POLICIES[p].cur; }
-function feePct(p, ind, which) { const x = pol(p, which); return x.commission[ind] + x.payment + x.service; }
-function feeFixed(p, which) { return pol(p, which).fixed; }
-// Chi phí không phụ thuộc giá trên mỗi đơn
-function flatCost(s, p, o = {}) {
-  const ads = (o.ads != null ? o.ads : s.ads) * ADS_FACTOR[p];
-  const v = o.voucher != null ? o.voucher : s.voucher;
-  return s.cost + s.pack + s.ship + ads + v;
-}
-function breakdown(s, p, which = 'cur', price = s.price, o = {}) {
-  const platform = price * (feePct(p, s.ind, which) + (o.extraPct || 0)) + feeFixed(p, which);
-  const ads = (o.ads != null ? o.ads : s.ads) * ADS_FACTOR[p];
-  const voucher = o.voucher != null ? o.voucher : s.voucher;
-  const ops = s.pack + s.ship;
-  const profit = price - s.cost - platform - ads - voucher - ops;
-  return { price, cost: s.cost, platform, ads, voucher, ops, profit, margin: profit / price };
-}
-const unitProfit = (s, p, which, price, o) => breakdown(s, p, which, price, o).profit;
-// Giá để giữ lợi nhuận tuyệt đối: P = (chi phí cố định + LN mục tiêu) / (1 − %phí)
-function priceKeepProfit(s, p, target) { const r = feePct(p, s.ind, 'next'); return (flatCost(s, p) + feeFixed(p, 'next') + target) / (1 - r); }
-// Giá để giữ biên LN %: P = (chi phí cố định) / (1 − %phí − biên)
-function priceKeepMargin(s, p, m) { const d = 1 - feePct(p, s.ind, 'next') - m; return d > 0 ? (flatCost(s, p) + feeFixed(p, 'next')) / d : null; }
-const hasChange = p => !!POLICIES[p].next;
-
-function impactRows() {
-  const rows = [];
-  SKUS.forEach(s => PKEYS.forEach(p => {
-    const a = breakdown(s, p, 'cur'), b = breakdown(s, p, 'next');
-    rows.push({ s, p, a, b, delta: b.profit - a.profit, monthly: (b.profit - a.profit) * s.sold[p], keep: priceKeepMargin(s, p, a.margin) });
-  }));
-  return rows;
-}
-function level(r) {
-  if (r.b.profit < 0) return ['bad', 'Thua lỗ'];
-  if (r.delta === 0) return ['grey', 'Không đổi'];
-  const d = r.a.profit > 0 ? -r.delta / r.a.profit : 1;
-  if (d >= 0.3) return ['bad', 'Cao'];
-  if (d >= 0.1) return ['warn', 'Trung bình'];
-  return ['ok', 'Thấp'];
-}
-function totals(which = 'cur') {
-  let rev = 0, profit = 0; const byP = {};
-  PKEYS.forEach(p => { byP[p] = { rev: 0, profit: 0, qty: 0 }; });
-  SKUS.forEach(s => PKEYS.forEach(p => {
-    const q = s.sold[p], b = breakdown(s, p, which);
-    byP[p].rev += s.price * q; byP[p].profit += b.profit * q; byP[p].qty += q;
-  }));
-  PKEYS.forEach(p => { rev += byP[p].rev; profit += byP[p].profit; });
-  return { rev, profit, byP };
-}
-
-// ponytail: mô hình cầu tuyến tính theo độ co giãn giá, thay bằng mô hình ML dự báo khi có dữ liệu thật
-function simulate(s, p, e) {
-  const q0 = s.sold[p], p0 = s.price, cur = unitProfit(s, p, 'cur');
-  const mk = (key, name, desc, price, qty, which, o, extra) => {
-    const b = breakdown(s, p, which, price, o);
-    const q = Math.min(qty, s.stock);
-    return Object.assign({ key, name, desc, price, qty: q, rev: price * q, fee: b.platform * q, unit: b.profit, profit: b.profit * q, capped: qty > s.stock }, extra || {});
-  };
-  const p2 = Math.round(priceKeepProfit(s, p, cur) / 1000) * 1000;
-  const fsPrice = Math.round(p0 * 0.88 / 1000) * 1000;
-  const s4pre = breakdown(s, p, 'cur', fsPrice, { extraPct: 0.02 }).profit * q0 * 0.5 * 1.55;
-  const s4post = unitProfit(s, p, 'next') * q0 * 0.5 * 0.9;
-  const sc = [
-    mk(1, 'Giữ nguyên giá', 'Chấp nhận lợi nhuận/đơn giảm theo phí mới.', p0, q0, 'next'),
-    mk(2, 'Tăng giá bù phí', `Tăng lên ${fmt(p2)} để giữ ${fmt(cur)}/đơn; sản lượng giảm theo độ co giãn.`, p2, q0 * (1 + e * (p2 - p0) / p0), 'next'),
-    mk(3, 'Giữ giá, tối ưu KM/QC', 'Giảm 50% voucher, 30% quảng cáo; sản lượng giảm ~8%.', p0, q0 * 0.92, 'next', { voucher: s.voucher * 0.5, ads: s.ads * 0.7 }),
-  ];
-  const q4 = q0 * 0.5 * 1.55 + q0 * 0.5 * 0.9;
-  sc.push({ key: 4, name: 'Flash Sale trước hiệu lực', desc: `Giảm còn ${fmt(fsPrice)} (−12%) nửa tháng trước ngày áp dụng phí mới, phí chương trình +2%.`, price: fsPrice, qty: Math.min(q4, s.stock), rev: fsPrice * q0 * 0.775 + p0 * q0 * 0.45, fee: 0, unit: (s4pre + s4post) / q4, profit: s4pre + s4post, capped: q4 > s.stock });
-  const w = ui.wi, pw = p0 * (1 + w.price / 100);
-  const qw = q0 * (1 + e * w.price / 100) * (1 + 0.2 * w.ads / 100) * (1 + 0.15 * w.voucher / 100);
-  sc.push(mk(5, 'What-if tùy chỉnh', 'Kịch bản theo thanh trượt bên dưới.', pw, Math.max(0, qw), 'next', { voucher: s.voucher * (1 + w.voucher / 100), ads: s.ads * (1 + w.ads / 100), extraPct: w.fee / 100 }));
-  const base = cur * q0;
-  sc.forEach(x => { x.vsBase = x.profit - base; });
-  const best = sc.slice(0, 4).reduce((a, b) => b.profit > a.profit ? b : a);
-  return { sc, best, base };
-}
-
-// ponytail: phân bổ tỉ lệ theo (LN/đơn dương × sản lượng), thay bằng bài toán tối ưu có ràng buộc (LP) ở giai đoạn 2
-function allocate() {
-  const rows = SKUS.map(s => {
-    const score = {}; PKEYS.forEach(p => { score[p] = Math.max(unitProfit(s, p, 'next'), 0) * s.sold[p]; });
-    const tot = sum(PKEYS.map(p => score[p])) || 1;
-    const share = {}; PKEYS.forEach(p => { share[p] = score[p] / tot; });
-    const top = PKEYS.slice().sort((a, b) => score[b] - score[a])[0];
-    return { s, score, share, top, tot };
-  });
-  const pScore = {}; PKEYS.forEach(p => { pScore[p] = sum(rows.map(r => r.score[p])); });
-  const all = sum(PKEYS.map(p => pScore[p])) || 1;
-  const pShare = {}; PKEYS.forEach(p => { pShare[p] = pScore[p] / all; });
-  return { rows, pShare, pScore };
-}
-
-function notifications() {
-  const n = POLICY_DOCS.filter(d => d.status === 'upcoming').map(d => ({ id: d.id, type: 'policy', plat: d.plat, title: `${PLATFORMS[d.plat].name}: ${d.title}`, body: `${d.change} · Hiệu lực ${d.effective}. Yêu cầu cập nhật phân tích tác động.`, time: d.id.endsWith('11') ? '2 giờ trước' : '1 ngày trước' }));
-  impactRows().filter(r => r.b.profit < 0 || (r.a.profit > 0 && -r.delta / r.a.profit >= 0.3)).slice(0, 5).forEach(r => {
-    n.push({ id: 'A-' + r.s.sku + r.p, type: 'profit', plat: r.p, title: `Cảnh báo lợi nhuận: ${r.s.name}`, body: `${PLATFORMS[r.p].name}: LN/đơn ${fmt(r.a.profit)} → ${fmt(r.b.profit)}${r.b.profit < 0 ? ' (chuyển sang lỗ)' : ''}.`, time: 'Hôm nay', sku: r.s.sku });
-  });
-  return n;
-}
-const unread = () => notifications().filter(n => S.read.indexOf(n.id) < 0).length;
 
 // ---------- Router ----------
 const NAV = [
@@ -177,33 +115,57 @@ const TITLES = {
   assistant: ['Trợ lý AI', 'Hỏi về chính sách, chi phí, lợi nhuận và đề xuất của hệ thống'],
   history: ['Lịch sử hoạt động', 'Lịch sử thay đổi chính sách và thao tác trong hệ thống'],
 };
+const VIEWS = {}, LOAD = {}, AFTER = {};
 
-function route() {
+let routeSeq = 0;
+async function route(keepScroll) {
+  const seq = ++routeSeq;
   const h = (location.hash || '#/').slice(2).split('/');
   let page = h[0] || 'dashboard';
-  if (!S.auth) page = 'login';
-  else if (!S.onboarded && page !== 'onboarding') { location.hash = '#/onboarding/1'; return; }
-  else if (page === 'login') page = 'dashboard';
+  const y = window.scrollY;
+  let err = null;
+  try {
+    if (!TOKEN) page = 'login';
+    else {
+      if (!SES) await loadSession();
+      if (!SES.co.onboarded && page !== 'onboarding') { location.hash = '#/onboarding/1'; return; }
+      if (page === 'login') page = 'dashboard';
+      if (page !== 'onboarding' && !VIEWS[page]) page = 'dashboard';
+    }
+    D = {};
+    await (LOAD[page] || (() => {}))(+(h[1] || 1));
+    if (TOKEN && page !== 'login' && page !== 'onboarding') SES.unread = (await api('/api/alerts/unread-count')).unread;
+  } catch (e) {
+    err = e.message;
+    if (!TOKEN) page = 'login';
+  }
+  if (seq !== routeSeq) return; // đã có lần điều hướng mới hơn
   charts.forEach(c => c.destroy()); charts = [];
   const app = $('#app');
   if (page === 'login') app.innerHTML = viewLogin();
-  else if (page === 'onboarding') app.innerHTML = viewOnboarding(+(h[1] || 1));
-  else {
-    const v = VIEWS[page] || VIEWS.dashboard;
-    app.innerHTML = shell(VIEWS[page] ? page : 'dashboard', v());
-  }
+  else if (!SES) app.innerHTML = `<div class="content" style="margin:40px auto">${errorBox(err)}</div>`; // chưa tải được phiên
+  else if (page === 'onboarding') app.innerHTML = err ? errorBox(err) : viewOnboarding(+(h[1] || 1));
+  else app.innerHTML = shell(page, err ? errorBox(err) : VIEWS[page]());
   if (window.lucide) lucide.createIcons();
-  (AFTER[page] || (() => {}))();
-  window.scrollTo(0, 0);
+  if (!err) (AFTER[page] || (() => {}))();
+  else if (page === 'login') toast(err);
+  window.scrollTo(0, keepScroll ? y : 0);
 }
-function rerender() { const y = window.scrollY; route(); window.scrollTo(0, y); }
-window.addEventListener('hashchange', route);
+const rerender = () => route(true);
+window.addEventListener('hashchange', () => route());
 const go = h => { location.hash = h; };
+// Điều hướng và luôn vẽ lại đúng 1 lần (hashchange không bắn nếu hash không đổi)
+const nav = h => { if (location.hash === h) route(); else go(h); };
+const errorBox = m => `<section class="card"><div class="hint bad">${ic('alert-octagon')}<span>${esc(m)}</span></div>
+  <div class="row" style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="rerender()">${ic('rotate-ccw')} Thử lại</button></div></section>`;
+const emptyData = () => `<section class="card empty"><div class="stack" style="align-items:center">${ic('database')}<b>Chưa có dữ liệu sản phẩm</b>
+  <p class="small muted">Tải lên file Excel/CSV hoặc dùng dữ liệu mẫu để bắt đầu phân tích.</p><a class="btn btn-primary btn-sm" href="#/sku">Nhập dữ liệu</a></div></section>`;
 
 function shell(page, body) {
   const [t, sub] = TITLES[page];
-  const n = unread();
-  const ini = (S.user.name || 'U').trim().split(/\s+/).pop()[0].toUpperCase();
+  const n = SES.unread || 0;
+  const name = SES.me.name || SES.me.email;
+  const ini = (name || 'U').trim().split(/\s+/).pop()[0].toUpperCase();
   return `<div class="shell">
   <aside class="side" id="side">
     <a class="brand" href="#/dashboard"><span class="logo">${ic('bar-chart-3')}</span><span>PLATFORM-<br>SHOCK <small>AI</small></span></a>
@@ -213,7 +175,7 @@ function shell(page, body) {
     </nav>
     <div class="upgrade">${ic('crown')}<b>Nâng cấp gói Pro</b><p class="small muted">Kết nối API sàn, tự động cập nhật chính sách và dữ liệu theo lịch.</p>
       <button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="toast('Gói Pro sẽ mở ở Giai đoạn 2')">Nâng cấp ngay ${ic('arrow-right')}</button></div>
-    <div class="user"><span class="avatar">${esc(ini)}</span><div style="flex:1;min-width:0"><div class="bold small">${esc(S.user.name)}</div><div class="xs muted">Quản trị viên</div></div>
+    <div class="user"><span class="avatar">${esc(ini)}</span><div style="flex:1;min-width:0"><div class="bold small">${esc(name)}</div><div class="xs muted">${esc(SES.co.name)}</div></div>
       <button class="icon-btn" title="Đăng xuất" aria-label="Đăng xuất" onclick="A.logout()">${ic('log-out')}</button></div>
   </aside>
   <div class="main">
@@ -222,95 +184,193 @@ function shell(page, body) {
       <div class="t-title"><h1>${t}</h1><p>${sub}</p></div>
       <a class="icon-btn bell" href="#/alerts" aria-label="Thông báo">${ic('bell')}${n ? `<span class="n">${n}</span>` : ''}</a>
       <a class="icon-btn" href="#/assistant" aria-label="Trợ lý AI">${ic('message-circle')}</a>
-      <span class="avatar" title="${esc(S.user.name)}">${esc(ini)}</span>
+      <span class="avatar" title="${esc(name)}">${esc(ini)}</span>
     </header>
     <main class="content">${body}</main>
   </div></div>`;
 }
 
 // ---------- Actions ----------
+// Bọc thao tác async: báo lỗi bằng toast, vẽ lại trang sau khi xong.
+const run = (fn, redraw = true) => async (...a) => {
+  try { const msg = await fn(...a); if (redraw) await rerender(); if (typeof msg === 'string') toast(msg); }
+  catch (e) { toast(e.message); }
+};
 const A = {
   menu() { const s = $('#side'); s.classList.toggle('open'); if (s.classList.contains('open')) { const d = document.createElement('div'); d.className = 'scrim'; d.onclick = () => { s.classList.remove('open'); d.remove(); }; document.body.appendChild(d); } },
+
+  // --- Đăng nhập (M1) ---
   authTab(t) { ui.authTab = t; route(); },
-  login(e) {
+  async login(e) {
     e.preventDefault();
-    const f = e.target, email = f.email.value.trim();
+    const f = e.target, email = f.email.value.trim(), password = f.password.value;
     if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Email không hợp lệ');
-    if (f.password.value.length < 6) return toast('Mật khẩu tối thiểu 6 ký tự');
-    if (ui.authTab === 'register') { if (!f.biz.value.trim()) return toast('Vui lòng nhập tên doanh nghiệp'); S.company.name = f.biz.value.trim(); S.onboarded = false; }
-    S.auth = true; S.user.email = email; log('Đăng nhập bằng email'); save(); go(S.onboarded ? '#/dashboard' : '#/onboarding/1'); route();
+    if (password.length < 6) return toast('Mật khẩu tối thiểu 6 ký tự');
+    try {
+      if (ui.authTab === 'register') {
+        if (!f.biz.value.trim()) return toast('Vui lòng nhập tên doanh nghiệp');
+        signIn(await post('/api/auth/register', { email, password, companyName: f.biz.value.trim(), name: f.uname.value.trim() || null }));
+      } else signIn(await post('/api/auth/login', { email, password }));
+    } catch (err) { toast(err.message); }
   },
-  google() { S.auth = true; S.user.email = 'google-account'; log('Đăng nhập bằng Google'); save(); go(S.onboarded ? '#/dashboard' : '#/onboarding/1'); route(); },
-  logout() { S.auth = false; save(); go('#/login'); },
-  demo() { S.auth = true; S.onboarded = true; S.connected = true; S.dataFile = 'du-lieu-mau.csv'; log('Vào chế độ demo'); save(); go('#/dashboard'); },
-  co(k, v) { S.company[k] = k === 'code' ? v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : v; save(); },
-  coLive(k, el) { A.co(k, el.value); if (k === 'code') { el.value = S.company.code; document.querySelectorAll('[data-code]').forEach(x => { x.textContent = S.company.code || 'ABC'; }); } },
-  indName(i, v) { S.industries[i].name = v; save(); },
-  togglePlat(i, p) { const x = S.industries[i].plats; x[p] = x[p] > 0 ? 0 : 1; save(); rerender(); },
-  shop(i, p, d) { const x = S.industries[i].plats; x[p] = Math.max(0, Math.min(20, (x[p] || 0) + d)); save(); rerender(); },
-  addInd() {
-    const used = S.industries.map(x => x.code); let k = 0, code;
-    do { code = 'NG' + String.fromCharCode(65 + k++); } while (used.indexOf(code) >= 0);
-    S.industries.push({ code, name: 'Ngành mới', plats: { SHO: 1, LAZ: 0, TTK: 0 } }); save(); rerender(); toast('Đã thêm ngành hàng ' + code);
+  async demo() { try { signIn(await post('/api/auth/demo')); } catch (e) { toast(e.message); } },
+  async google() {
+    const id = ui.cfg && ui.cfg.googleClientId;
+    if (!id) return toast('Đăng nhập Google chưa được cấu hình trên máy chủ (GOOGLE_CLIENT_ID).');
+    if (!window.google || !google.accounts) {
+      await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = fail; document.head.appendChild(s); })
+        .catch(() => toast('Không tải được Google Sign-In'));
+    }
+    if (!window.google) return;
+    google.accounts.id.initialize({
+      client_id: id,
+      callback: async r => { try { signIn(await post('/api/auth/google', { idToken: r.credential })); } catch (e) { toast(e.message); } },
+    });
+    google.accounts.id.prompt();
   },
-  delInd(i) { if (S.industries.length <= 1) return toast('Cần ít nhất một ngành hàng'); if (!confirm('Xóa ngành “' + S.industries[i].name + '”?')) return; S.industries.splice(i, 1); save(); rerender(); },
-  next(step) {
-    if (step === 1 && (!S.company.name.trim() || !S.company.code)) return toast('Vui lòng nhập tên và mã công ty');
-    if (step === 2 && !S.industries.some(x => PKEYS.some(p => x.plats[p] > 0))) return toast('Chọn ít nhất một sàn đang hoạt động');
-    if (step === 3 && !S.connected) return toast('Hãy kết nối gian hàng (dùng file mẫu cho MVP)');
-    if (step === 4 && !S.dataFile) return toast('Hãy tải lên file dữ liệu hoặc dùng dữ liệu mẫu');
-    go('#/onboarding/' + (step + 1));
+  logout() { signOut(); nav('#/login'); },
+
+  // --- Doanh nghiệp (M2) ---
+  co(k, v) { ui.coEdit[k] = v; },
+  coLive(el) {
+    ui.coEdit.code = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); el.value = ui.coEdit.code;
+    document.querySelectorAll('[data-code]').forEach(x => { x.textContent = ui.coEdit.code || 'ABC'; });
   },
-  connectAll() { S.connected = true; log('Kết nối gian hàng bằng file mẫu'); save(); rerender(); toast('Đã kết nối tất cả gian hàng (chế độ file mẫu)'); },
+  async saveCompanyData() {
+    const c = ui.coEdit;
+    if (!c.name.trim() || !c.code) throw new Error('Vui lòng nhập tên và mã công ty');
+    SES.co = await put('/api/company', { name: c.name.trim(), code: c.code, scale: c.scale, taxCode: c.taxCode });
+  },
+  saveCompany: run(async e => { e.preventDefault(); await A.saveCompanyData(); return 'Đã lưu thông tin doanh nghiệp'; }),
+  saveInd: async (code, patch) => {
+    const ind = SES.co.industries.find(x => x.code === code);
+    await put('/api/company/industries/' + encodeURIComponent(code), Object.assign({ name: ind.name, shopCounts: ind.shopCounts }, patch));
+    await refreshCompany();
+  },
+  indName: run((code, v) => v.trim() ? A.saveInd(code, { name: v.trim() }) : Promise.reject(new Error('Tên ngành không được trống'))),
+  togglePlat: run((code, p) => {
+    const sc = Object.assign({}, SES.co.industries.find(x => x.code === code).shopCounts);
+    sc[p] = sc[p] > 0 ? 0 : 1; return A.saveInd(code, { shopCounts: sc });
+  }),
+  shop: run((code, p, d) => {
+    const sc = Object.assign({}, SES.co.industries.find(x => x.code === code).shopCounts);
+    sc[p] = Math.max(0, Math.min(20, (sc[p] || 0) + d)); return A.saveInd(code, { shopCounts: sc });
+  }),
+  addInd: run(async () => { const r = await post('/api/company/industries', { name: 'Ngành mới', shopCounts: { SHO: 1 } }); await refreshCompany(); return 'Đã thêm ngành hàng ' + r.code; }),
+  delInd: run(async code => {
+    if (!confirm('Xóa ngành “' + indName(code) + '”?')) return;
+    await del('/api/company/industries/' + encodeURIComponent(code)); await refreshCompany(); return 'Đã xóa ngành hàng';
+  }),
+  async next(step) {
+    try {
+      if (step === 1) await A.saveCompanyData();
+      if (step === 2 && !SES.co.industries.some(x => PKEYS.some(p => x.shopCounts[p] > 0))) return toast('Chọn ít nhất một sàn đang hoạt động');
+      if (step === 3 && !SES.co.connected) return toast('Hãy kết nối gian hàng (dùng file mẫu cho MVP)');
+      if (step === 4 && !SES.co.dataFile) return toast('Hãy tải lên file dữ liệu hoặc dùng dữ liệu mẫu');
+      go('#/onboarding/' + (step + 1));
+    } catch (e) { toast(e.message); }
+  },
+  connectAll: run(async () => { SES.co = await put('/api/company/onboarding', { connected: true }); return 'Đã kết nối tất cả gian hàng (chế độ file mẫu)'; }),
+  finish: run(async () => { SES.co = await put('/api/company/onboarding', { onboarded: true }); go('#/dashboard'); }, false),
+
+  // --- Dữ liệu (M3) ---
   pickFile() { $('#file').click(); },
-  onFile(input) {
+  onFile: run(async input => {
     const f = input.files[0]; if (!f) return;
-    if (!/\.(csv|xlsx?|CSV|XLSX?)$/.test(f.name)) return toast('Chỉ hỗ trợ file Excel hoặc CSV');
-    const done = rows => { ui.upload = { name: f.name, rows }; S.dataFile = f.name; log('Tải lên dữ liệu: ' + f.name); save(); rerender(); toast('Đã tải lên và chuẩn hóa ' + f.name); };
-    if (/\.csv$/i.test(f.name)) { const r = new FileReader(); r.onload = () => done(Math.max(0, String(r.result).trim().split(/\r?\n/).length - 1)); r.readAsText(f); }
-    else done(null);
+    if (!/\.(csv|xlsx)$/i.test(f.name)) throw new Error('Chỉ hỗ trợ file .csv hoặc .xlsx');
+    if (f.size > 20 * 1024 * 1024) throw new Error('File vượt quá 20MB');
+    const form = new FormData(); form.append('file', f);
+    ui.upload = await api('/api/data/upload', { method: 'POST', form });
+    await refreshCompany(); await ensureSkus(true);
+    return `Đã tải lên và chuẩn hóa ${f.name}: ${ui.upload.skus} SKU`;
+  }),
+  sampleData: run(async () => {
+    const r = await post('/api/data/sample');
+    ui.upload = { fileName: r.fileName, rowsRead: r.skus * 3, skus: r.skus, sample: true, mapping: [], warnings: [] };
+    await refreshCompany(); await ensureSkus(true);
+    return 'Đã nạp dữ liệu mẫu (có gắn nhãn mô phỏng)';
+  }),
+  async template() {
+    try {
+      const b = await api('/api/data/template', { blob: true });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'mau-du-lieu-platform-shock.csv'; a.click(); URL.revokeObjectURL(a.href);
+    } catch (e) { toast(e.message); }
   },
-  sampleData() { ui.upload = { name: 'du-lieu-mau.csv', rows: SKUS.length * 3 }; S.dataFile = 'du-lieu-mau.csv'; log('Dùng dữ liệu mẫu'); save(); rerender(); toast('Đã nạp dữ liệu mẫu (có gắn nhãn mô phỏng)'); },
-  template() {
-    const head = 'platform,shop_code,sku,ten_san_pham,gia_ban,gia_von,phi_thanh_toan,phi_van_chuyen,chi_phi_dong_goi,chi_phi_quang_cao,voucher,flash_sale,ton_kho,so_luong_nhap,so_luong_ban,ty_le_hoan,ty_le_huy,ty_le_giao_thanh_cong';
-    const lines = SKUS.flatMap(s => PKEYS.map(p => [PLATFORMS[p].name, `${S.company.code}-${s.ind}-${p}-001`, s.sku, s.name, s.price, s.cost, '', s.ship, s.pack, s.ads, s.voucher, 0, s.stock, '', s.sold[p], s.ret, 0.01, (1 - s.ret - 0.01).toFixed(2)].join(',')));
-    const blob = new Blob(['﻿' + [head].concat(lines).join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mau-du-lieu-platform-shock.csv'; a.click(); URL.revokeObjectURL(a.href);
-  },
-  finish() { S.onboarded = true; log('Hoàn tất thiết lập tài khoản'); save(); go('#/dashboard'); },
+
+  // --- Bộ lọc / trạng thái giao diện ---
   set(k, v) { ui[k] = v; rerender(); },
   setNum(k, v) { ui[k] = +v || 0; rerender(); },
   toggleArr(k, v) { const a = ui[k], i = a.indexOf(v); if (i >= 0) a.splice(i, 1); else a.push(v); rerender(); },
-  wi(k, v) { ui.wi[k] = +v; ui.simPick = ui.simPick; rerender(); },
+  wi(k, v) { ui.wi[k] = +v; rerender(); },
+  resetWi() { ui.wi = { price: 0, voucher: 0, ads: 0, fee: 0 }; rerender(); },
   pick(k) { ui.simPick = k; rerender(); },
-  addRec() {
-    const s = skuBy(ui.simSku), r = simulate(s, ui.simPlat, ui.elastic).sc.find(x => x.key === ui.simPick);
-    S.custom.push({ id: 'C' + Date.now(), sku: s.sku, plat: ui.simPlat, scn: r.name, price: r.price, profit: r.profit, vs: r.vsBase });
-    log(`Thêm đề xuất "${r.name}" cho ${s.sku} trên ${PLATFORMS[ui.simPlat].name}`); save(); toast('Đã thêm vào danh sách đề xuất'); go('#/report');
-  },
   simFor(sku, p) { ui.simSku = sku; if (p) ui.simPlat = p; ui.simPick = null; go('#/simulate'); },
-  rec(id, st) {
-    S.recs[id] = st; const lbl = { ok: 'Chấp nhận', no: 'Từ chối' }[st];
-    log(`${lbl} đề xuất ${id}`); save(); rerender(); toast('Đã ghi nhận: ' + lbl);
-  },
-  readAll() { S.read = notifications().map(n => n.id); save(); rerender(); },
-  openNotif(id, sku, p) { if (S.read.indexOf(id) < 0) S.read.push(id); save(); if (sku) A.simFor(sku, p); else { ui.profitTab = 'impact'; go('#/profit'); } },
-  uploadPolicy(input) {
+
+  // --- Chính sách (B6) ---
+  uploadPolicy: run(async input => {
     const f = input.files[0]; if (!f) return;
     ui.polDoc = { name: f.name, busy: true }; rerender();
-    setTimeout(() => { ui.polDoc = { name: f.name, busy: false }; log('Tải lên văn bản chính sách: ' + f.name); save(); rerender(); }, 1200);
+    const form = new FormData(); form.append('file', f);
+    try { const r = await api('/api/policies/extract-file', { method: 'POST', form }); ui.polDoc = { name: f.name, res: r.extraction }; }
+    catch (e) { ui.polDoc = null; throw e; }
+  }),
+  extractText: run(async () => {
+    const text = ($('#pol-text').value || '').trim();
+    if (text.length < 10) throw new Error('Hãy dán nội dung thông báo chính sách (tối thiểu 10 ký tự)');
+    ui.polDoc = { name: 'Văn bản dán vào', res: await post('/api/policies/extract', { text }), text };
+  }),
+  confirmPolicy: run(async e => {
+    e.preventDefault();
+    const f = e.target, type = f.feeType.value;
+    const val = x => x === '' ? null : (type === 'fixed' ? +x : +x / 100);
+    if (f.newValue.value === '') throw new Error('Nhập mức phí mới');
+    if (!f.effective.value) throw new Error('Chọn ngày hiệu lực');
+    const doc = await post('/api/policies', {
+      platform: f.platform.value, feeType: type, industry: f.industry.value || null,
+      oldValue: val(f.oldValue.value), newValue: val(f.newValue.value), effective: f.effective.value,
+      title: f.title.value || null, sourceText: ui.polDoc && ui.polDoc.text || null,
+    });
+    ui.polDoc = null; ui.polTab = 'lib';
+    return `Đã áp dụng ${doc.code}: ${doc.change}. Phân tích tác động đã được cập nhật.`;
+  }),
+  cancelPolicy() { ui.polDoc = null; rerender(); },
+
+  // --- Mô phỏng & đề xuất (B11, B13) ---
+  addRec: run(async () => {
+    await post('/api/report/custom', { sku: ui.simSku, platform: ui.simPlat, scenarioKey: ui.simPick, elasticity: ui.elastic, whatIf: ui.wi });
+    go('#/report'); return 'Đã thêm vào danh sách đề xuất';
+  }, false),
+  rec: run(async (id, st) => { await put(`/api/report/recommendations/${encodeURIComponent(id)}/decision`, { status: st }); return 'Đã ghi nhận: ' + (st === 'ok' ? 'Chấp nhận' : 'Từ chối'); }),
+  undoRec: run(id => del(`/api/report/recommendations/${encodeURIComponent(id)}/decision`)),
+  delCustom: run(id => del('/api/report/custom/' + id)),
+  setActual: run(async (week, forecast, v) => {
+    await put('/api/report/tracking/' + week, { actual: v === '' ? null : +v, forecast }); return 'Đã cập nhật tuần ' + week;
+  }),
+  addWeek: run(async () => {
+    const v = $('#new-fc').value; if (v === '') throw new Error('Nhập lợi nhuận dự báo cho tuần mới');
+    const next = (D.track.points.length ? D.track.points[D.track.points.length - 1].week : 0) + 1;
+    await put('/api/report/tracking/' + next, { forecast: +v, actual: null }); return 'Đã thêm tuần ' + next;
+  }),
+
+  // --- Cảnh báo (B8) ---
+  readAll: run(() => post('/api/alerts/read-all')),
+  async openNotif(id, sku, p) {
+    try { await post(`/api/alerts/${encodeURIComponent(id)}/read`); } catch (e) { /* không chặn điều hướng */ }
+    if (sku) A.simFor(sku, p); else { ui.profitTab = 'impact'; go('#/profit'); }
   },
-  ask(q) {
+
+  // --- Trợ lý ---
+  ask: run(async q => {
     q = (q || $('#q').value).trim(); if (!q) return;
-    S.chat.push({ me: true, text: q }, { me: false, text: answer(q) }); save(); rerender();
-    const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
-  },
-  clearChat() { S.chat = []; save(); rerender(); },
-  saveCompany(e) { e.preventDefault(); log('Cập nhật thông tin doanh nghiệp'); toast('Đã lưu thông tin doanh nghiệp'); },
+    ui.asking = q; rerender();
+    try { await post('/api/assistant/ask', { question: q }); } finally { ui.asking = null; }
+  }),
+  clearChat: run(() => del('/api/assistant/messages')),
 };
 window.A = A;
 
 // ---------- Login (M1) ----------
+LOAD.login = async () => { if (!ui.cfg) ui.cfg = await api('/api/auth/config').catch(() => ({})); };
 function viewLogin() {
   const reg = ui.authTab === 'register';
   return `<div class="auth">
@@ -334,12 +394,13 @@ function viewLogin() {
       <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
       Tiếp tục với Google</button>
     <div class="or">hoặc dùng email</div>
-    ${reg ? `<div class="field"><label for="biz">Tên doanh nghiệp</label><input class="input" id="biz" name="biz" placeholder="VD: Công ty TNHH ABC Việt Nam" autocomplete="organization"></div>` : ''}
+    ${reg ? `<div class="field"><label for="biz">Tên doanh nghiệp</label><input class="input" id="biz" name="biz" placeholder="VD: Công ty TNHH ABC Việt Nam" autocomplete="organization"></div>
+    <div class="field"><label for="uname">Họ tên (không bắt buộc)</label><input class="input" id="uname" name="uname" placeholder="VD: Nguyễn Văn A" autocomplete="name"></div>` : ''}
     <div class="field"><label for="email">Email</label><input class="input" id="email" name="email" type="email" placeholder="ban@doanhnghiep.vn" autocomplete="email" required></div>
     <div class="field"><label for="password">Mật khẩu</label><input class="input" id="password" name="password" type="password" placeholder="Tối thiểu 6 ký tự" autocomplete="${reg ? 'new-password' : 'current-password'}" required></div>
     <button class="btn btn-primary btn-lg btn-block" type="submit">${reg ? 'Tạo tài khoản' : 'Đăng nhập'} ${ic('arrow-right')}</button>
     <button type="button" class="btn btn-soft btn-block" onclick="A.demo()">${ic('play')} Xem demo với dữ liệu mẫu</button>
-    <p class="xs muted">Bản demo frontend: chưa kết nối máy chủ, dữ liệu lưu trên trình duyệt.</p>
+    <p class="xs muted">Tài khoản demo: demo@platformshock.ai / demo123 · Dữ liệu lưu trên máy chủ (PostgreSQL).</p>
   </form></section></div>`;
 }
 
@@ -351,23 +412,26 @@ function stepper(cur) {
     return `${i ? `<span class="ln ${n <= cur ? 'done' : ''}"></span>` : ''}<span class="s ${st}"><span class="c">${n < cur ? ic('check') : n}</span>${s}</span>`;
   }).join('')}</div>`;
 }
-function shopCodes(ind, p) { const n = ind.plats[p] || 0; return Array.from({ length: n }, (_, i) => `${S.company.code || 'ABC'}-${ind.code}-${p}-${pad(i + 1)}`); }
-function allShops() { const r = []; S.industries.forEach(ind => PKEYS.forEach(p => shopCodes(ind, p).forEach(c => r.push({ code: c, p, ind })))); return r; }
+const coCode = () => (ui.coEdit && ui.coEdit.code) || SES.co.code || 'ABC';
+function shopCodes(ind, p) { const n = ind.shopCounts[p] || 0; return Array.from({ length: n }, (_, i) => `${coCode()}-${ind.code}-${p}-${pad(i + 1)}`); }
+function allShops() { const r = []; SES.co.industries.forEach(ind => PKEYS.forEach(p => shopCodes(ind, p).forEach(c => r.push({ code: c, p, ind })))); return r; }
+function initCoEdit() { const c = SES.co; ui.coEdit = { name: c.name, code: c.code, scale: c.scale, taxCode: c.taxCode || '' }; }
 
 function companyCard(editable) {
+  const c = ui.coEdit;
   return `<section class="card"><div class="card-h"><div class="title">${ic('building-2')}<h2>Thông tin công ty</h2></div></div>
   <div class="grid g2" style="align-items:start">
     <div class="row" style="align-items:flex-start;gap:20px">
-      <div style="width:120px;height:96px;border-radius:14px;background:var(--p-50);display:grid;place-items:center;flex:none;font-weight:800;font-size:26px;color:var(--p-700)"><span data-code>${esc(S.company.code || 'ABC')}</span></div>
+      <div style="width:120px;height:96px;border-radius:14px;background:var(--p-50);display:grid;place-items:center;flex:none;font-weight:800;font-size:26px;color:var(--p-700)"><span data-code>${esc(coCode())}</span></div>
       <div class="stack-sm" style="flex:1;min-width:0">
         ${editable ? `
-        <div class="field"><label for="co-name">Tên công ty</label><input class="input" id="co-name" value="${esc(S.company.name)}" oninput="A.co('name',this.value)"></div>
+        <div class="field"><label for="co-name">Tên công ty</label><input class="input" id="co-name" value="${esc(c.name)}" oninput="A.co('name',this.value)"></div>
         <div class="grid g2" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
-          <div class="field"><label for="co-code">Mã công ty (tên tắt)</label><input class="input" id="co-code" value="${esc(S.company.code)}" maxlength="6" oninput="A.coLive('code',this)"></div>
-          <div class="field"><label for="co-tax">Mã số thuế</label><input class="input" id="co-tax" value="${esc(S.company.tax)}" oninput="A.co('tax',this.value)"></div>
+          <div class="field"><label for="co-code">Mã công ty (tên tắt)</label><input class="input" id="co-code" value="${esc(c.code)}" maxlength="6" oninput="A.coLive(this)"></div>
+          <div class="field"><label for="co-tax">Mã số thuế</label><input class="input" id="co-tax" value="${esc(c.taxCode)}" oninput="A.co('taxCode',this.value)"></div>
         </div>
-        <div class="field"><label for="co-scale">Quy mô</label><select class="input" id="co-scale" onchange="A.co('scale',this.value)">${['Hộ kinh doanh', 'Doanh nghiệp vừa và nhỏ', 'Doanh nghiệp lớn'].map(x => `<option ${x === S.company.scale ? 'selected' : ''}>${x}</option>`).join('')}</select></div>`
-        : `<h3>${esc(S.company.name)}</h3><div class="small muted">Mã công ty: <b class="bold" style="color:var(--ink)">CT-${esc(S.company.code)}</b></div><div class="small muted">Quy mô: ${esc(S.company.scale)}</div>`}
+        <div class="field"><label for="co-scale">Quy mô</label><select class="input" id="co-scale" onchange="A.co('scale',this.value)">${['Hộ kinh doanh', 'Doanh nghiệp vừa và nhỏ', 'Doanh nghiệp lớn'].map(x => `<option ${x === c.scale ? 'selected' : ''}>${x}</option>`).join('')}</select></div>`
+        : `<h3>${esc(SES.co.name)}</h3><div class="small muted">Mã công ty: <b class="bold" style="color:var(--ink)">CT-${esc(SES.co.code)}</b></div><div class="small muted">Quy mô: ${esc(SES.co.scale)}</div>`}
       </div>
     </div>
     <div class="hint">${ic('lightbulb')}<span>Một tài khoản có thể quản lý nhiều ngành hàng, nhiều shop và nhiều sàn cùng lúc. Mã công ty dùng để tự sinh mã shop.</span></div>
@@ -375,78 +439,75 @@ function companyCard(editable) {
 }
 
 function industryEditor() {
+  const code = esc(coCode());
   return `<section class="card"><div class="card-h"><div class="title">${ic('boxes')}<h2>Ngành hàng của bạn</h2></div>
     <button class="btn btn-primary btn-sm" onclick="A.addInd()">${ic('plus')} Thêm ngành hàng</button></div>
-  <p class="small muted" style="margin:-8px 0 16px">Tích chọn sàn đang hoạt động và nhập số lượng shop. Mã shop được sinh tự động.</p>
-  <div class="grid g2">${S.industries.map((ind, i) => `
+  <p class="small muted" style="margin:-8px 0 16px">Tích chọn sàn đang hoạt động và nhập số lượng shop. Mã shop được sinh tự động. Thay đổi được lưu ngay.</p>
+  <div class="grid g2">${SES.co.industries.map((ind, i) => `
     <div class="ind-card">
-      <div class="ind-h">${ic(i % 2 ? 'sparkle' : 'shirt')}<input aria-label="Tên ngành" value="${esc(ind.name)}" oninput="A.indName(${i},this.value)"><span class="badge">Mã: ${ind.code}</span>
-        <button class="icon-btn" aria-label="Xóa ngành" onclick="A.delInd(${i})">${ic('trash-2')}</button></div>
+      <div class="ind-h">${ic(i % 2 ? 'sparkle' : 'shirt')}<input aria-label="Tên ngành" value="${esc(ind.name)}" onchange="A.indName(${js(ind.code)},this.value)"><span class="badge">Mã: ${esc(ind.code)}</span>
+        <button class="icon-btn" aria-label="Xóa ngành" onclick="A.delInd(${js(ind.code)})">${ic('trash-2')}</button></div>
       <div class="ind-cols">${PKEYS.map(p => {
-        const on = ind.plats[p] > 0;
+        const on = ind.shopCounts[p] > 0;
         return `<div class="ind-col ${p} ${on ? '' : 'off'}">
-          <label class="check pname"><input type="checkbox" ${on ? 'checked' : ''} onchange="A.togglePlat(${i},'${p}')"> ${plat(p)}</label>
-          <div class="shopcount"><button aria-label="Bớt shop" onclick="A.shop(${i},'${p}',-1)">−</button><span>${ind.plats[p] || 0} shop</span><button aria-label="Thêm shop" onclick="A.shop(${i},'${p}',1)">+</button></div>
-          ${shopCodes(ind, p).map(c => `<span class="chip-code">${c}</span>`).join('')}
+          <label class="check pname"><input type="checkbox" ${on ? 'checked' : ''} onchange="A.togglePlat(${js(ind.code)},'${p}')"> ${plat(p)}</label>
+          <div class="shopcount"><button aria-label="Bớt shop" onclick="A.shop(${js(ind.code)},'${p}',-1)">−</button><span>${ind.shopCounts[p] || 0} shop</span><button aria-label="Thêm shop" onclick="A.shop(${js(ind.code)},'${p}',1)">+</button></div>
+          ${shopCodes(ind, p).map(c => `<span class="chip-code">${esc(c)}</span>`).join('')}
         </div>`;
       }).join('')}</div>
     </div>`).join('')}</div>
   <div class="grid g2" style="margin-top:16px">
     <div class="card flat" style="background:var(--p-50);border:none"><div class="row" style="margin-bottom:12px">${ic('key-round')}<h3>Quy tắc đặt mã shop</h3></div>
-      <div class="row wrap" style="gap:24px"><div class="code-rule"><span data-code>${esc(S.company.code || 'ABC')}</span>-<span>NGA</span>-<span>SHO</span>-<span>001</span></div>
-      <ul class="small" style="margin:0;padding-left:18px"><li><b data-code>${esc(S.company.code || 'ABC')}</b>: mã công ty</li><li>NGA/NGB: mã ngành hàng</li><li>SHO/TTK/LAZ: mã sàn</li><li>001: số thứ tự shop</li></ul></div></div>
+      <div class="row wrap" style="gap:24px"><div class="code-rule"><span data-code>${code}</span>-<span>NGA</span>-<span>SHO</span>-<span>001</span></div>
+      <ul class="small" style="margin:0;padding-left:18px"><li><b data-code>${code}</b>: mã công ty</li><li>NGA/NGB: mã ngành hàng</li><li>SHO/TTK/LAZ: mã sàn</li><li>001: số thứ tự shop</li></ul></div></div>
     <div class="card flat" style="background:var(--p-50);border:none"><div class="row" style="margin-bottom:12px">${ic('star')}<h3>Ví dụ minh họa</h3></div>
-      <div class="stack-sm small"><div><b>${esc(S.company.code || 'ABC')}-NGA-SHO-001</b> → Shop Thời trang trên Shopee</div><div><b>${esc(S.company.code || 'ABC')}-NGB-TTK-002</b> → Shop Mỹ phẩm thứ 2 trên TikTok Shop</div></div></div>
+      <div class="stack-sm small"><div><b>${code}-NGA-SHO-001</b> → Shop Thời trang trên Shopee</div><div><b>${code}-NGB-TTK-002</b> → Shop Mỹ phẩm thứ 2 trên TikTok Shop</div></div></div>
   </div></section>`;
 }
 
-const MAPPING = [
-  ['Mã SKU / SKU người bán / Seller SKU', 'sku', 'Shopee · TikTok · Lazada'],
-  ['Giá bán / Giá ưu đãi / Special price', 'gia_ban', 'Shopee · Lazada'],
-  ['Phí cố định / Commission fee', 'phi_san', 'Shopee · TikTok'],
-  ['Phí thanh toán / Transaction fee', 'phi_thanh_toan', 'Cả 3 sàn'],
-  ['Số lượng bán / Units sold', 'so_luong_ban', 'Cả 3 sàn'],
-  ['Tỷ lệ hoàn / Return rate', 'ty_le_hoan', 'Cả 3 sàn'],
-];
 const DATA_GROUPS = [
-  ['tag', 'Thông tin sản phẩm', 'SKU, tên sản phẩm, giá bán'],
-  ['wallet', 'Chi phí', 'Giá vốn, phí thanh toán, vận chuyển, đóng gói'],
-  ['megaphone', 'Marketing', 'Quảng cáo, voucher, Flash Sale, khuyến mãi'],
+  ['tag', 'Thông tin sản phẩm', 'SKU, tên sản phẩm, ngành, giá bán'],
+  ['wallet', 'Chi phí', 'Giá vốn, vận chuyển, đóng gói'],
+  ['megaphone', 'Marketing', 'Quảng cáo, voucher'],
   ['warehouse', 'Kho hàng', 'Tồn kho, số lượng nhập, số lượng bán'],
-  ['badge-check', 'Chất lượng đơn', 'Tỷ lệ hoàn, hủy, giao thành công'],
+  ['badge-check', 'Chất lượng đơn', 'Tỷ lệ hoàn, hủy'],
 ];
 function uploadBlock() {
-  const u = ui.upload || (S.dataFile ? { name: S.dataFile, rows: null } : null);
+  const u = ui.upload, has = u || SES.co.dataFile;
   return `<div class="grid g2" style="align-items:start">
     <div class="stack">
       <div class="drop" onclick="A.pickFile()" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="event.preventDefault();this.classList.remove('over');$('#file').files=event.dataTransfer.files;A.onFile($('#file'))" role="button" tabindex="0" onkeydown="if(event.key==='Enter')A.pickFile()">
-        ${ic('upload-cloud')}<h3 style="margin-top:12px">Kéo thả hoặc chọn file Excel/CSV</h3><p class="small muted" style="margin-top:4px">Hỗ trợ .xlsx, .xls, .csv · tối đa 20MB</p>
-        <input type="file" id="file" accept=".csv,.xlsx,.xls" hidden onchange="A.onFile(this)">
+        ${ic('upload-cloud')}<h3 style="margin-top:12px">Kéo thả hoặc chọn file Excel/CSV</h3><p class="small muted" style="margin-top:4px">Hỗ trợ .xlsx, .csv · tối đa 20MB · nhiều dòng cùng SKU (mỗi sàn một dòng) sẽ được gộp</p>
+        <input type="file" id="file" accept=".csv,.xlsx" hidden onchange="A.onFile(this)">
       </div>
       <div class="row wrap"><button class="btn btn-ghost btn-sm" onclick="A.template()">${ic('download')} Tải file mẫu</button><button class="btn btn-soft btn-sm" onclick="A.sampleData()">${ic('database')} Dùng dữ liệu mẫu</button></div>
-      ${u ? `<div class="hint ok">${ic('check-circle-2')}<div><b>${esc(u.name)}</b> đã được tải lên${u.rows != null ? ` · ${fmtN(u.rows)} dòng` : ''}. Dữ liệu đã chuẩn hóa về một cấu trúc chung.</div></div>` : ''}
+      ${u ? `<div class="hint ok">${ic('check-circle-2')}<div><b>${esc(u.fileName)}</b> đã được tải lên · ${fmtN(u.rowsRead)} dòng → ${fmtN(u.skus)} SKU. Dữ liệu đã chuẩn hóa về một cấu trúc chung.</div></div>`
+        : SES.co.dataFile ? `<div class="hint ok">${ic('check-circle-2')}<div>Dữ liệu hiện tại: <b>${esc(SES.co.dataFile)}</b>${SES.co.dataUpdatedAt ? ` · cập nhật ${new Date(SES.co.dataUpdatedAt).toLocaleString('vi-VN')}` : ''}</div></div>` : ''}
+      ${u && u.warnings && u.warnings.length ? `<div class="hint warn">${ic('alert-triangle')}<div class="small">${u.warnings.map(esc).join('<br>')}</div></div>` : ''}
     </div>
     <div class="stack">
-      <div class="card flat"><h3 style="margin-bottom:12px">Nhóm dữ liệu cần có</h3><div class="stack-sm">${DATA_GROUPS.map(([i, t, d]) => `<div class="row" style="align-items:flex-start">${u ? `<span class="pos">${ic('check-circle-2')}</span>` : `<span class="muted">${ic(i)}</span>`}<div><div class="bold small">${t}</div><div class="xs muted">${d}</div></div></div>`).join('')}</div></div>
+      <div class="card flat"><h3 style="margin-bottom:12px">Nhóm dữ liệu cần có</h3><div class="stack-sm">${DATA_GROUPS.map(([i, t, d]) => `<div class="row" style="align-items:flex-start">${has ? `<span class="pos">${ic('check-circle-2')}</span>` : `<span class="muted">${ic(i)}</span>`}<div><div class="bold small">${t}</div><div class="xs muted">${d}</div></div></div>`).join('')}</div></div>
     </div>
   </div>
-  ${u ? `<div class="card flat" style="margin-top:16px"><div class="card-h"><div class="title">${ic('git-merge')}<h3>Chuẩn hóa dữ liệu giữa các sàn</h3></div><span class="badge ok">6/6 cột đã khớp</span></div>
-    <div class="table-wrap"><table class="t"><tr><th>Tên cột trên sàn</th><th>Trường chuẩn</th><th>Nguồn</th></tr>${MAPPING.map(m => `<tr><td>${m[0]}</td><td><code>${m[1]}</code></td><td class="small muted">${m[2]}</td></tr>`).join('')}</table></div></div>` : ''}`;
+  ${u && u.mapping && u.mapping.length ? `<div class="card flat" style="margin-top:16px"><div class="card-h"><div class="title">${ic('git-merge')}<h3>Chuẩn hóa dữ liệu giữa các sàn</h3></div><span class="badge ok">${esc(u.mappedColumns)}</span></div>
+    <div class="table-wrap"><table class="t"><tr><th>Tên cột trong file</th><th>Trường chuẩn</th></tr>${u.mapping.map(m => `<tr><td>${esc(m.sourceColumn)}</td><td><code>${esc(m.field)}</code></td></tr>`).join('')}</table></div></div>` : ''}`;
 }
 
+LOAD.onboarding = async () => { await refreshCompany(); if (!ui.coEdit) initCoEdit(); };
 function viewOnboarding(step) {
   step = Math.min(5, Math.max(1, step || 1));
+  if (!ui.coEdit) initCoEdit();
   let body = '';
   if (step === 1) body = companyCard(true);
   if (step === 2) body = companyCard(false) + industryEditor();
   if (step === 3) {
     const shops = allShops();
     body = `<section class="card"><div class="card-h"><div class="title">${ic('plug')}<h2>Kết nối gian hàng</h2></div>
-      <button class="btn btn-primary btn-sm" onclick="A.connectAll()" ${S.connected ? 'disabled' : ''}>${ic('link')} ${S.connected ? 'Đã kết nối' : 'Kết nối tất cả bằng file mẫu'}</button></div>
+      <button class="btn btn-primary btn-sm" onclick="A.connectAll()" ${SES.co.connected ? 'disabled' : ''}>${ic('link')} ${SES.co.connected ? 'Đã kết nối' : 'Kết nối tất cả bằng file mẫu'}</button></div>
       <div class="hint" style="margin-bottom:16px">${ic('info')}<span>MVP dùng file dữ liệu mẫu / mô phỏng. Kết nối API trực tiếp với sàn sẽ có ở Giai đoạn 2 theo phạm vi quyền truy cập được hỗ trợ.</span></div>
       <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Ngành</th><th>Phương thức</th><th>Trạng thái</th></tr>
-      ${shops.map(x => `<tr><td class="bold">${x.code}</td><td>${plat(x.p)}</td><td>${esc(x.ind.name)}</td><td><select class="input input-sm" aria-label="Phương thức kết nối"><option>File mẫu (MVP)</option><option disabled>API sàn (Giai đoạn 2)</option></select></td>
-      <td>${S.connected ? '<span class="badge ok">Đã kết nối</span>' : '<span class="badge grey">Chưa kết nối</span>'}</td></tr>`).join('')}</table></div></section>`;
+      ${shops.map(x => `<tr><td class="bold">${esc(x.code)}</td><td>${plat(x.p)}</td><td>${esc(x.ind.name)}</td><td><select class="input input-sm" aria-label="Phương thức kết nối"><option>File mẫu (MVP)</option><option disabled>API sàn (Giai đoạn 2)</option></select></td>
+      <td>${SES.co.connected ? '<span class="badge ok">Đã kết nối</span>' : '<span class="badge grey">Chưa kết nối</span>'}</td></tr>`).join('')}</table></div></section>`;
   }
   if (step === 4) body = `<section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Nhập dữ liệu kinh doanh</h2></div></div>${uploadBlock()}</section>`;
   if (step === 5) body = `<section class="card" style="text-align:center;padding:48px 24px"><div id="fin" class="stack" style="max-width:520px;margin:0 auto;align-items:center">
@@ -468,376 +529,6 @@ function viewOnboarding(step) {
         <button class="btn btn-primary btn-lg" onclick="A.next(${step})">Tiếp tục ${ic('arrow-right')}</button></div>` : ''}
     </main></div>`;
 }
-
-// ---------- Dashboard (M4) ----------
-function kpi(icon, label, val, sub, tone) {
-  return `<div class="card kpi"><div class="k-label"><span class="k-ico" ${tone ? `style="background:var(--${tone}-bg);color:var(--${tone})"` : ''}>${ic(icon)}</span>${label}</div><div class="k-val">${val}</div><div class="k-sub">${sub}</div></div>`;
-}
-const VIEWS = {};
-const AFTER = {};
-
-VIEWS.dashboard = () => {
-  const c = totals('cur'), n = totals('next');
-  const rows = impactRows();
-  const skuProfit = SKUS.map(s => ({ s, profit: sum(PKEYS.map(p => unitProfit(s, p, 'cur') * s.sold[p])), rev: sum(PKEYS.map(p => s.price * s.sold[p])) })).sort((a, b) => b.profit - a.profit);
-  const losing = rows.filter(r => r.a.profit < 0);
-  const affected = new Set(rows.filter(r => r.delta < 0).map(r => r.s.sku)).size;
-  return `
-  <div class="hint">${ic('database')}<span>Dữ liệu: <b>${esc(S.dataFile || 'du-lieu-mau.csv')}</b> · Baseline tháng 11/2026 · <span class="badge">Dữ liệu mô phỏng</span></span></div>
-  <div class="grid g4">
-    ${kpi('banknote', 'Doanh thu tháng', fmtM(c.rev), '<span class="pos">▲ 6,2%</span> <span class="muted">so với tháng trước</span>')}
-    ${kpi('piggy-bank', 'Lợi nhuận ròng', fmtM(c.profit), `<span class="muted">Biên LN</span> <b>${pct(c.profit / c.rev)}</b>`)}
-    ${kpi('trending-down', 'LN sau chính sách mới', fmtM(n.profit), `<span class="neg">▼ ${fmtM(c.profit - n.profit)}/tháng</span>`, 'bad')}
-    ${kpi('alert-triangle', 'SKU bị ảnh hưởng', `${affected}/${SKUS.length}`, `<span class="neg">${losing.length} cặp SKU–sàn đang lỗ</span>`, 'warn')}
-  </div>
-  <div class="grid g2">
-    <section class="card"><div class="card-h"><div class="title">${ic('line-chart')}<h2>Lợi nhuận 6 tháng theo sàn</h2></div><span class="small muted">triệu đồng</span></div><div class="chart-box"><canvas id="c-line"></canvas></div></section>
-    <section class="card"><div class="card-h"><div class="title">${ic('bar-chart-3')}<h2>Doanh thu & lợi nhuận theo sàn</h2></div><span class="small muted">tháng này</span></div><div class="chart-box"><canvas id="c-bar"></canvas></div></section>
-  </div>
-  <div class="grid g2">
-    <section class="card"><div class="card-h"><div class="title">${ic('trophy')}<h2>Hiệu quả SKU</h2></div><a class="btn btn-ghost btn-sm" href="#/profit">Xem chi tiết ${ic('arrow-right')}</a></div>
-      <div class="table-wrap"><table class="t"><tr><th>SKU</th><th class="num">Doanh thu</th><th class="num">Lợi nhuận</th><th class="num">Biên</th><th>Nhóm</th></tr>
-      ${skuProfit.map(x => { const m = x.profit / x.rev; return `<tr><td><div class="bold small">${x.s.name}</div><div class="xs muted">${x.s.sku}</div></td><td class="num">${fmtM(x.rev)}</td><td class="num ${x.profit < 0 ? 'neg' : ''}">${fmtM(x.profit)}</td><td class="num">${pct(m)}</td><td>${m >= 0.15 ? '<span class="badge ok">Lãi cao</span>' : m > 0 ? '<span class="badge warn">Lãi thấp</span>' : '<span class="badge bad">Thua lỗ</span>'}</td></tr>`; }).join('')}
-      </table></div></section>
-    <div class="stack">
-      <section class="card"><div class="card-h"><div class="title">${ic('pie-chart')}<h2>Tỷ trọng doanh thu</h2></div></div><div class="chart-box sm"><canvas id="c-pie"></canvas></div></section>
-      <section class="ai-box"><div class="ai-h">${ic('sparkles')} AI tóm tắt</div><ul class="small">
-        <li>TikTok Shop tăng trưởng nhanh nhất (+76% doanh thu trong 6 tháng) nhưng chi phí quảng cáo cao nhất.</li>
-        <li>Shopee sẽ tăng phí cố định ngành Mỹ phẩm lên 13% từ 01/12/2026, LN toàn gian hàng giảm khoảng ${fmtM(c.profit - n.profit)}/tháng.</li>
-        <li>${losing.length ? `${losing[0].s.name} đang lỗ trên ${PLATFORMS[losing[0].p].name}, nên xem lại giá bán hoặc chuyển ưu tiên sang sàn khác.` : 'Không có SKU nào đang lỗ.'}</li>
-      </ul><div class="row wrap" style="margin-top:14px"><a class="btn btn-primary btn-sm" href="#/profit">Xem tác động SKU</a><a class="btn btn-ghost btn-sm" href="#/simulate">Mô phỏng chiến lược</a></div></section>
-    </div>
-  </div>`;
-};
-if (window.Chart) { Chart.defaults.font.family = 'Inter'; Chart.defaults.color = '#64748b'; }
-function mkChart(id, cfg) { const el = document.getElementById(id); if (el && window.Chart) charts.push(new Chart(el, cfg)); }
-const colors = PKEYS.map(p => PLATFORMS[p].color);
-const baseOpts = { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } } }, scales: { x: { grid: { display: false } }, y: { grid: { color: '#f1f0f7' }, beginAtZero: true } } };
-AFTER.dashboard = () => {
-  const t = totals('cur');
-  mkChart('c-line', { type: 'line', data: { labels: HISTORY.months, datasets: PKEYS.map((p, i) => ({ label: PLATFORMS[p].name, data: HISTORY.profit[p], borderColor: colors[i], backgroundColor: colors[i], tension: .35, pointRadius: 3 })) }, options: baseOpts });
-  mkChart('c-bar', { type: 'bar', data: { labels: PKEYS.map(p => PLATFORMS[p].name), datasets: [{ label: 'Doanh thu (tr)', data: PKEYS.map(p => t.byP[p].rev / 1e6), backgroundColor: '#ddd6fe', borderRadius: 8 }, { label: 'Lợi nhuận (tr)', data: PKEYS.map(p => t.byP[p].profit / 1e6), backgroundColor: '#6d28d9', borderRadius: 8 }] }, options: baseOpts });
-  mkChart('c-pie', { type: 'doughnut', data: { labels: PKEYS.map(p => PLATFORMS[p].name), datasets: [{ data: PKEYS.map(p => t.byP[p].rev), backgroundColor: colors, borderWidth: 0 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'right', labels: { usePointStyle: true, boxWidth: 8 } } } } });
-};
-
-// ---------- Business ----------
-VIEWS.business = () => {
-  const shops = allShops();
-  return `<form onsubmit="A.saveCompany(event)">${companyCard(true)}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn btn-primary">${ic('save')} Lưu thông tin</button></div></form>
-  ${industryEditor()}
-  <section class="card"><div class="card-h"><div class="title">${ic('store')}<h2>Danh sách gian hàng (${shops.length})</h2></div><span class="badge ${S.connected ? 'ok' : 'grey'}">${S.connected ? 'Đã kết nối bằng file mẫu' : 'Chưa kết nối'}</span></div>
-    <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Ngành hàng</th><th>Nguồn dữ liệu</th><th>Cập nhật</th></tr>
-    ${shops.map(x => `<tr><td class="bold">${x.code}</td><td>${plat(x.p)}</td><td>${esc(x.ind.name)}</td><td class="small">File mẫu (MVP)</td><td class="small muted">13/11/2026</td></tr>`).join('')}</table></div></section>`;
-};
-
-// ---------- SKU ----------
-VIEWS.sku = () => {
-  const q = ui.skuQ.toLowerCase();
-  const list = SKUS.filter(s => (ui.skuInd === 'ALL' || s.ind === ui.skuInd) && (!q || (s.sku + s.name).toLowerCase().indexOf(q) >= 0));
-  return `<section class="card"><div class="card-h"><div class="title">${ic('package')}<h2>Danh mục sản phẩm (${list.length})</h2></div>
-    <div class="row wrap"><input class="input input-sm" style="width:220px" placeholder="Tìm SKU, tên sản phẩm…" value="${esc(ui.skuQ)}" onchange="A.set('skuQ',this.value)" aria-label="Tìm SKU">
-    <select class="input input-sm" onchange="A.set('skuInd',this.value)" aria-label="Lọc ngành"><option value="ALL">Tất cả ngành</option>${Object.keys(INDUSTRIES).map(k => `<option value="${k}" ${ui.skuInd === k ? 'selected' : ''}>${INDUSTRIES[k]}</option>`).join('')}</select>
-    <button class="btn btn-ghost btn-sm" onclick="A.template()">${ic('download')} File mẫu</button></div></div>
-    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Ngành</th><th class="num">Giá bán</th><th class="num">Giá vốn</th><th class="num">Đóng gói + ship</th><th class="num">QC/đơn</th><th class="num">Voucher/đơn</th><th class="num">Tồn kho</th><th class="num">Đã bán (S/T/L)</th><th class="num">Tỷ lệ hoàn</th></tr>
-    ${list.map(s => `<tr><td><div class="bold small">${s.name}</div><div class="xs muted">${s.sku}</div></td><td><span class="badge grey">${INDUSTRIES[s.ind]}</span></td><td class="num">${fmt(s.price)}</td><td class="num">${fmt(s.cost)}</td><td class="num">${fmt(s.pack + s.ship)}</td><td class="num">${fmt(s.ads)}</td><td class="num">${fmt(s.voucher)}</td>
-    <td class="num">${fmtN(s.stock)}${s.stock < sum(PKEYS.map(p => s.sold[p])) ? ' <span class="badge warn">Thấp</span>' : ''}</td><td class="num">${PKEYS.map(p => s.sold[p]).join(' / ')}</td><td class="num ${s.ret > 0.07 ? 'neg' : ''}">${pct(s.ret)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">Không tìm thấy SKU phù hợp</td></tr>`}
-    </table></div></section>
-  <section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Cập nhật dữ liệu</h2></div></div>${uploadBlock()}</section>`;
-};
-
-// ---------- Policy (B6, B7 – TN1) ----------
-function polRows() {
-  const ind = ui.polInd, rows = [];
-  const pc = (k, label) => rows.push({ label, vals: ui.polPlats.map(p => { const a = k(POLICIES[p].cur), b = POLICIES[p].next ? k(POLICIES[p].next) : a; return { a, b, fmt: k.fmt }; }) });
-  const g = ui.polGroups;
-  if (g.indexOf('Phí cố định/hoa hồng') >= 0) { const f = x => x.commission[ind]; f.fmt = pct; pc(f, `Phí cố định/hoa hồng (${INDUSTRIES[ind]})`); }
-  if (g.indexOf('Phí thanh toán') >= 0) { const f = x => x.payment; f.fmt = pct; pc(f, 'Phí thanh toán'); }
-  if (g.indexOf('Phí dịch vụ & chương trình') >= 0) { const f = x => x.service; f.fmt = pct; pc(f, 'Phí dịch vụ & chương trình'); const h = x => x.fixed; h.fmt = fmt; pc(h, 'Phí cố định/đơn'); }
-  const txt = (key, label) => rows.push({ label, text: ui.polPlats.map(p => POLICIES[p][key]) });
-  if (g.indexOf('Vận chuyển') >= 0) txt('shipping', 'Vận chuyển');
-  if (g.indexOf('Hoàn tiền & trả hàng') >= 0) txt('returns', 'Hoàn tiền & trả hàng');
-  if (g.indexOf('Điều kiện khuyến mãi') >= 0) txt('promo', 'Điều kiện khuyến mãi');
-  if (g.indexOf('Quảng cáo & hỗ trợ') >= 0) txt('ads', 'Quảng cáo & hỗ trợ');
-  rows.push({ label: 'Ngày hiệu lực thay đổi', text: ui.polPlats.map(p => POLICIES[p].next ? POLICIES[p].effective : 'Không có thay đổi') });
-  return rows;
-}
-VIEWS.policy = () => {
-  const tabs = `<div class="tabs"><button class="${ui.polTab === 'compare' ? 'on' : ''}" onclick="A.set('polTab','compare')">So sánh chính sách</button><button class="${ui.polTab === 'lib' ? 'on' : ''}" onclick="A.set('polTab','lib')">Thư viện chính sách</button></div>`;
-  if (ui.polTab === 'lib') {
-    const st = { upcoming: ['warn', 'Sắp hiệu lực'], active: ['ok', 'Đang hiệu lực'], expired: ['grey', 'Đã thay thế'] };
-    return `${tabs}<section class="card"><div class="card-h"><div class="title">${ic('library')}<h2>Thư viện chính sách</h2></div>
-      <label class="btn btn-primary btn-sm">${ic('upload')} Tải lên văn bản chính sách<input type="file" hidden accept=".pdf,.doc,.docx,.txt" onchange="A.uploadPolicy(this)"></label></div>
-      <div class="hint" style="margin-bottom:16px">${ic('info')}<span>Hệ thống lưu <b>chính sách cũ gần nhất và chính sách mới</b> để phân tích (dự kiến áp dụng RAG). AI trích xuất: loại phí, mức phí, đối tượng, ngành hàng, ngày hiệu lực, trạng thái.</span></div>
-      ${ui.polDoc ? `<div class="ai-box" style="margin-bottom:16px"><div class="ai-h">${ic(ui.polDoc.busy ? 'loader-2' : 'sparkles', ui.polDoc.busy ? 'spin' : '')} ${ui.polDoc.busy ? 'AI đang đọc hiểu' : 'Kết quả trích xuất'}: ${esc(ui.polDoc.name)}</div>
-        ${ui.polDoc.busy ? '<p class="small muted">Đang phân loại và trích xuất nội dung…</p>' : `<div class="table-wrap"><table class="t"><tr><th>Trường</th><th>Giá trị trích xuất</th></tr><tr><td>Sàn</td><td>Shopee</td></tr><tr><td>Loại phí</td><td>Phí cố định/hoa hồng</td></tr><tr><td>Mức phí</td><td>10% → 13%</td></tr><tr><td>Ngành áp dụng</td><td>Mỹ phẩm</td></tr><tr><td>Ngày hiệu lực</td><td>01/12/2026</td></tr><tr><td>Độ tin cậy</td><td><span class="badge ok">92%</span> · cần người dùng xác nhận</td></tr></table></div>`}</div>` : ''}
-      <div class="table-wrap"><table class="t"><tr><th>Mã</th><th>Sàn</th><th>Chính sách</th><th>Nhóm</th><th>Ngành</th><th>Thay đổi</th><th>Hiệu lực</th><th>Trạng thái</th></tr>
-      ${POLICY_DOCS.map(d => `<tr><td class="xs muted">${d.id}</td><td>${plat(d.plat)}</td><td class="bold small">${d.title}</td><td class="small">${d.group}</td><td class="small">${d.ind}</td><td class="small">${d.change}</td><td class="small nowrap">${d.effective}</td><td><span class="badge ${st[d.status][0]}">${st[d.status][1]}</span></td></tr>`).join('')}</table></div></section>`;
-  }
-  const rows = polRows(), price = ui.polPrice;
-  const costs = ui.polPlats.map(p => ({ p, cur: price * feePct(p, ui.polInd, 'cur') + feeFixed(p, 'cur'), next: price * feePct(p, ui.polInd, 'next') + feeFixed(p, 'next') })).sort((a, b) => a.next - b.next);
-  const maxC = Math.max.apply(null, costs.map(c => c.next).concat([1]));
-  return `${tabs}
-  <div class="grid" style="grid-template-columns:minmax(240px,300px) 1fr;align-items:start" id="pol-grid">
-    <section class="card stack">
-      <h3>${ic('sliders-horizontal')} Bộ lọc so sánh</h3>
-      <div class="field"><label>Sàn</label><div class="listbox">${PKEYS.map(p => `<label><input type="checkbox" ${ui.polPlats.indexOf(p) >= 0 ? 'checked' : ''} onchange="A.toggleArr('polPlats','${p}')">${plat(p)}</label>`).join('')}</div></div>
-      <div class="field"><label>Nhóm chính sách</label><div class="listbox">${POLICY_GROUPS.map(g => `<label><input type="checkbox" ${ui.polGroups.indexOf(g) >= 0 ? 'checked' : ''} onchange="A.toggleArr('polGroups','${g}')">${g}</label>`).join('')}</div></div>
-      <div class="field"><label for="pind">Ngành hàng</label><select class="input" id="pind" onchange="A.set('polInd',this.value)">${Object.keys(INDUSTRIES).map(k => `<option value="${k}" ${ui.polInd === k ? 'selected' : ''}>${INDUSTRIES[k]}</option>`).join('')}</select></div>
-      <div class="field"><label for="pprice">Giá bán mẫu để tính tổng phí</label><input class="input" id="pprice" type="number" min="1000" step="1000" value="${price}" onchange="A.setNum('polPrice',this.value)"></div>
-    </section>
-    <div class="stack">
-      ${ui.polPlats.length ? `<section class="card"><div class="card-h"><div class="title">${ic('table-2')}<h2>Bảng so sánh theo tiêu chí</h2></div><span class="small muted">Hiện tại → Sau thay đổi</span></div>
-        <div class="table-wrap"><table class="t"><tr><th>Tiêu chí</th>${ui.polPlats.map(p => `<th>${plat(p)}</th>`).join('')}</tr>
-        ${rows.map(r => `<tr><td class="bold small">${r.label}</td>${r.text ? r.text.map(t => `<td class="small">${t}</td>`).join('') : r.vals.map(v => `<td class="nowrap">${v.fmt(v.a)}${v.a !== v.b ? ` → <b class="neg">${v.fmt(v.b)}</b> <span class="badge bad">Tăng</span>` : ' <span class="badge grey">Giữ nguyên</span>'}</td>`).join('')}</tr>`).join('')}
-        </table></div></section>
-      <section class="card"><div class="card-h"><div class="title">${ic('calculator')}<h2>Tổng phí sàn cho đơn ${fmt(price)} – ${INDUSTRIES[ui.polInd]}</h2></div></div>
-        <div class="stack-sm">${costs.map((c, i) => `<div><div class="row between small"><span>${plat(c.p)} ${i === 0 ? '<span class="badge ok">Thấp nhất</span>' : ''}</span><span><span class="muted">${fmt(c.cur)} →</span> <b>${fmt(c.next)}</b> <span class="muted">(${pct(c.next / price)})</span></span></div><div class="bar" style="margin-top:6px"><i style="width:${c.next / maxC * 100}%;background:${PLATFORMS[c.p].color}"></i></div></div>`).join('')}</div></section>
-      <section class="ai-box"><div class="ai-h">${ic('sparkles')} AI phân tích</div><ul class="small">
-        <li>Với đơn ${fmt(price)} ngành ${INDUSTRIES[ui.polInd]}, <b>${PLATFORMS[costs[0].p].name}</b> có tổng phí sàn thấp nhất (${fmt(costs[0].next)}) sau khi chính sách mới có hiệu lực.</li>
-        ${ui.polPlats.indexOf('SHO') >= 0 ? `<li>Shopee: phí cố định ngành ${INDUSTRIES[ui.polInd]} tăng lên ${pct(POLICIES.SHO.next.commission[ui.polInd], 0)} và thêm 3.000đ/đơn từ ${POLICIES.SHO.effective} – ảnh hưởng mạnh nhất tới sản phẩm giá thấp.</li>` : ''}
-        ${ui.polPlats.indexOf('TTK') >= 0 ? `<li>TikTok Shop: phí thanh toán 4% → 5% từ ${POLICIES.TTK.effective}; chi phí quảng cáo thực tế thường cao hơn nên cần xem tổng chi phí theo SKU.</li>` : ''}
-        <li>Lưu ý: không kết luận sàn rẻ nhất chỉ dựa vào một mức phí – hãy xem <a href="#/profit">lợi nhuận thực tế theo SKU</a>.</li>
-      </ul></section>` : `<div class="card empty">Chọn ít nhất một sàn để so sánh</div>`}
-    </div>
-  </div>`;
-};
-AFTER.policy = () => { const g = $('#pol-grid'); if (g && innerWidth < 900) g.style.gridTemplateColumns = '1fr'; };
-
-// ---------- Profit (B9 TN2, B10 TN3) ----------
-VIEWS.profit = () => {
-  const tabs = `<div class="tabs"><button class="${ui.profitTab === 'impact' ? 'on' : ''}" onclick="A.set('profitTab','impact')">Tác động theo SKU (TN2)</button><button class="${ui.profitTab === 'cmp' ? 'on' : ''}" onclick="A.set('profitTab','cmp')">So sánh lợi nhuận đa sàn (TN3)</button></div>`;
-  if (ui.profitTab === 'cmp') return tabs + viewCompare();
-  let rows = impactRows().filter(r => (ui.impactPlat === 'ALL' || r.p === ui.impactPlat) && (ui.impactInd === 'ALL' || r.s.ind === ui.impactInd));
-  rows.sort(ui.impactSort === 'delta' ? (a, b) => a.monthly - b.monthly : (a, b) => a.b.margin - b.b.margin);
-  const loss = sum(rows.map(r => r.monthly));
-  const hit = rows.filter(r => r.delta < 0).length;
-  return `${tabs}
-  <div class="grid g4">
-    ${kpi('list-checks', 'Cặp SKU–sàn bị ảnh hưởng', `${hit}/${rows.length}`, '<span class="muted">theo bộ lọc hiện tại</span>', 'warn')}
-    ${kpi('trending-down', 'LN giảm dự kiến/tháng', fmtM(-loss), '<span class="muted">giữ nguyên giá & sản lượng</span>', 'bad')}
-    ${kpi('calendar-clock', 'Hiệu lực sớm nhất', '01/12', '<span class="muted">Shopee – phí cố định</span>')}
-    ${kpi('x-circle', 'Chuyển sang lỗ', rows.filter(r => r.b.profit < 0 && r.a.profit >= 0).length, '<span class="muted">cần xử lý ngay</span>', 'bad')}
-  </div>
-  <section class="card"><div class="card-h"><div class="title">${ic('table-2')}<h2>Bảng tác động chính sách tới từng SKU</h2></div>
-    <div class="row wrap">
-      <select class="input input-sm" aria-label="Lọc sàn" onchange="A.set('impactPlat',this.value)"><option value="ALL">Tất cả sàn</option>${PKEYS.map(p => `<option value="${p}" ${ui.impactPlat === p ? 'selected' : ''}>${PLATFORMS[p].name}</option>`).join('')}</select>
-      <select class="input input-sm" aria-label="Lọc ngành" onchange="A.set('impactInd',this.value)"><option value="ALL">Tất cả ngành</option>${Object.keys(INDUSTRIES).map(k => `<option value="${k}" ${ui.impactInd === k ? 'selected' : ''}>${INDUSTRIES[k]}</option>`).join('')}</select>
-      <select class="input input-sm" aria-label="Sắp xếp" onchange="A.set('impactSort',this.value)"><option value="delta">Sắp xếp: LN giảm nhiều nhất</option><option value="margin" ${ui.impactSort === 'margin' ? 'selected' : ''}>Sắp xếp: biên LN mới thấp nhất</option></select>
-    </div></div>
-    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn</th><th class="num">Giá hiện tại</th><th class="num">Biên LN hiện tại</th><th class="num">Biên LN mới (giá hiện tại)</th><th class="num">LN/đơn thay đổi</th><th class="num">Giá mới để giữ biên LN</th><th>Mức ảnh hưởng</th><th></th></tr>
-    ${rows.map(r => { const lv = level(r); return `<tr><td><div class="bold small">${r.s.name}</div><div class="xs muted">${r.s.sku}</div></td><td>${plat(r.p)}</td><td class="num">${fmt(r.s.price)}</td><td class="num">${pct(r.a.margin)}</td><td class="num ${r.b.margin < 0 ? 'neg' : ''}">${pct(r.b.margin)}</td><td class="num ${r.delta < 0 ? 'neg' : ''}">${r.delta ? fmt(r.delta) : '0đ'}</td><td class="num">${r.delta ? (r.keep ? `<b>${fmt(Math.ceil(r.keep / 1000) * 1000)}</b> <span class="xs muted">(+${pct(r.keep / r.s.price - 1)})</span>` : '—') : '<span class="muted">Không cần</span>'}</td><td><span class="badge ${lv[0]}">${lv[1]}</span></td>
-      <td>${r.delta < 0 || r.b.profit < 0 ? `<button class="btn btn-soft btn-sm" onclick="A.simFor('${r.s.sku}','${r.p}')">Mô phỏng</button>` : ''}</td></tr>`; }).join('')}
-    </table></div>
-    <p class="xs muted" style="margin-top:12px">Công thức: Giá giữ biên = (giá vốn + đóng gói + ship + QC + voucher + phí cố định/đơn) ÷ (1 − %phí sàn mới − biên LN hiện tại). Tính toán xác định, không dùng mô hình ngôn ngữ.</p>
-  </section>`;
-};
-function viewCompare() {
-  const s = skuBy(ui.cmpSku), w = ui.cmpWhich;
-  const b = {}; PKEYS.forEach(p => { b[p] = breakdown(s, p, w); });
-  const best = PKEYS.slice().sort((x, y) => b[y].profit - b[x].profit)[0];
-  const line = (label, k, neg) => `<tr><td class="small">${label}</td>${PKEYS.map(p => `<td class="num">${neg ? '−' : ''}${fmt(b[p][k])}</td>`).join('')}</tr>`;
-  return `<section class="card"><div class="card-h"><div class="title">${ic('git-compare')}<h2>So sánh cùng SKU trên 3 sàn</h2></div>
-    <div class="row wrap"><select class="input input-sm" aria-label="Chọn SKU" onchange="A.set('cmpSku',this.value)">${SKUS.map(x => `<option value="${x.sku}" ${x.sku === s.sku ? 'selected' : ''}>${x.sku} · ${x.name}</option>`).join('')}</select>
-    <div class="tabs"><button class="${w === 'cur' ? 'on' : ''}" onclick="A.set('cmpWhich','cur')">Chính sách hiện tại</button><button class="${w === 'next' ? 'on' : ''}" onclick="A.set('cmpWhich','next')">Sau thay đổi</button></div></div></div>
-    <div class="grid g2" style="align-items:start">
-      <div class="table-wrap"><table class="t"><tr><th>Chỉ tiêu / đơn</th>${PKEYS.map(p => `<th class="num">${plat(p)}</th>`).join('')}</tr>
-        ${line('Doanh thu (giá bán)', 'price')}${line('Giá vốn', 'cost', 1)}${line('Phí nền tảng', 'platform', 1)}${line('Chi phí quảng cáo', 'ads', 1)}${line('Chi phí khuyến mãi', 'voucher', 1)}${line('Chi phí vận hành', 'ops', 1)}
-        <tr class="hl"><td class="bold">Lợi nhuận ròng/đơn</td>${PKEYS.map(p => `<td class="num bold ${b[p].profit < 0 ? 'neg' : ''}">${fmt(b[p].profit)}</td>`).join('')}</tr>
-        <tr><td class="small">Biên LN</td>${PKEYS.map(p => `<td class="num">${pct(b[p].margin)}</td>`).join('')}</tr>
-        <tr><td class="small">Sản lượng tháng</td>${PKEYS.map(p => `<td class="num">${fmtN(s.sold[p])}</td>`).join('')}</tr>
-        <tr class="hl"><td class="bold">LN tháng</td>${PKEYS.map(p => `<td class="num bold">${fmtM(b[p].profit * s.sold[p])}</td>`).join('')}</tr>
-      </table></div>
-      <div class="stack"><div class="chart-box"><canvas id="c-cmp"></canvas></div>
-        <div class="ai-box"><div class="ai-h">${ic('sparkles')} Nhận định</div><p class="small"><b>${PLATFORMS[best].name}</b> mang lại lợi nhuận/đơn cao nhất cho ${s.name} (${fmt(b[best].profit)}). ${PKEYS.filter(p => p !== best).map(p => `${PLATFORMS[p].name} thấp hơn ${fmt(b[best].profit - b[p].profit)}`).join(', ')}. Các con số mang tính minh họa, dựa trên biểu phí và dữ liệu mô phỏng.</p>
-        <div class="row wrap" style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="A.simFor('${s.sku}','${best}')">Mô phỏng trên ${PLATFORMS[best].name}</button><a class="btn btn-ghost btn-sm" href="#/allocate">Xem phân bổ đa sàn</a></div></div>
-      </div>
-    </div></section>`;
-}
-AFTER.profit = () => {
-  if (ui.profitTab !== 'cmp') return;
-  const s = skuBy(ui.cmpSku), b = {}; PKEYS.forEach(p => { b[p] = breakdown(s, p, ui.cmpWhich); });
-  const parts = [['Giá vốn', 'cost', '#c4b5fd'], ['Phí nền tảng', 'platform', '#7c3aed'], ['Quảng cáo', 'ads', '#f59e0b'], ['Khuyến mãi', 'voucher', '#fb7185'], ['Vận hành', 'ops', '#94a3b8'], ['Lợi nhuận', 'profit', '#10b981']];
-  mkChart('c-cmp', { type: 'bar', data: { labels: PKEYS.map(p => PLATFORMS[p].name), datasets: parts.map(([l, k, c]) => ({ label: l, data: PKEYS.map(p => Math.round(b[p][k] / 1000)), backgroundColor: c })) }, options: Object.assign({}, baseOpts, { indexAxis: 'y', scales: { x: { stacked: true, grid: { color: '#f1f0f7' }, title: { display: true, text: 'nghìn đồng / đơn' } }, y: { stacked: true, grid: { display: false } } } }) });
-};
-
-// ---------- Simulate (B11) ----------
-const NEXT_STEPS = {
-  1: ['Theo dõi biên LN hàng tuần, đặt cảnh báo nếu biên < 5%.', 'Cân nhắc chuyển một phần tồn kho sang sàn có phí thấp hơn.', 'Rà soát lại chi phí đóng gói/vận chuyển để bù phần phí tăng.'],
-  2: ['Cập nhật giá trên sàn trước ngày hiệu lực, thông báo khách hàng thân thiết.', 'Theo dõi tỷ lệ chuyển đổi 7 ngày sau khi tăng giá.', 'Nếu sản lượng giảm hơn dự báo, chuyển sang kịch bản kết hợp voucher.'],
-  3: ['Giảm voucher đại trà, giữ voucher cho khách quay lại.', 'Tập trung ngân sách QC vào khung giờ có ROAS cao.', 'Theo dõi thứ hạng tìm kiếm của sản phẩm sau khi cắt QC.'],
-  4: ['Đăng ký Flash Sale trước ngày phí mới có hiệu lực.', 'Chuẩn bị tồn kho và năng lực xử lý đơn cho sản lượng tăng.', 'Sau hiệu lực, quay lại giá chuẩn và đánh giá lại kịch bản 2/3.'],
-  5: ['Lưu kịch bản tùy chỉnh để so sánh với thực tế.', 'Kiểm tra giả định độ co giãn với dữ liệu tháng gần nhất.', 'Đưa vào đề xuất nếu lợi nhuận cao hơn phương án AI.'],
-};
-VIEWS.simulate = () => {
-  const s = skuBy(ui.simSku), p = ui.simPlat, r = simulate(s, p, ui.elastic);
-  const pick = ui.simPick ? r.sc.find(x => x.key === ui.simPick) : null;
-  const maxP = Math.max.apply(null, r.sc.map(x => Math.abs(x.profit)).concat([1]));
-  const card = x => `<div class="scn ${ui.simPick === x.key ? 'on' : ''}" onclick="A.pick(${x.key})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')A.pick(${x.key})">
-      <div class="row between"><span class="badge ${x.key === 5 ? 'grey' : ''}">${x.key === 5 ? 'What-if' : 'Kịch bản ' + x.key}</span>${x === r.best ? `<span class="badge ok">${ic('award')} AI đề xuất</span>` : ''}</div>
-      <h3>${x.name}</h3><p class="small muted">${x.desc}</p>
-      <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px" class="small">
-        <div><div class="xs muted">Giá bán</div><b>${fmt(x.price)}</b></div><div><div class="xs muted">Sản lượng dự báo</div><b>${fmtN(x.qty)}</b>${x.capped ? ' <span class="badge warn">giới hạn tồn kho</span>' : ''}</div>
-        <div><div class="xs muted">Doanh thu</div><b>${fmtM(x.rev)}</b></div><div><div class="xs muted">LN/đơn</div><b class="${x.unit < 0 ? 'neg' : ''}">${fmt(x.unit)}</b></div>
-      </div>
-      <div><div class="xs muted">Lợi nhuận ròng/tháng</div><div class="big ${x.profit < 0 ? 'neg' : ''}">${fmtM(x.profit)}</div><div class="xs ${x.vsBase < 0 ? 'neg' : 'pos'}">${x.vsBase < 0 ? '▼' : '▲'} ${fmtM(Math.abs(x.vsBase))} so với hiện tại</div></div>
-      <div class="bar"><i style="width:${Math.max(0, x.profit) / maxP * 100}%;${x === r.best ? 'background:var(--ok)' : ''}"></i></div>
-    </div>`;
-  return `<section class="card"><div class="grid g4" style="align-items:end">
-    <div class="field"><label for="ssku">Sản phẩm</label><select class="input" id="ssku" onchange="ui.simPick=null;A.set('simSku',this.value)">${SKUS.map(x => `<option value="${x.sku}" ${x.sku === s.sku ? 'selected' : ''}>${x.sku} · ${x.name}</option>`).join('')}</select></div>
-    <div class="field"><label for="splat">Sàn</label><select class="input" id="splat" onchange="ui.simPick=null;A.set('simPlat',this.value)">${PKEYS.map(x => `<option value="${x}" ${x === p ? 'selected' : ''}>${PLATFORMS[x].name}${hasChange(x) ? ' · có thay đổi phí' : ''}</option>`).join('')}</select></div>
-    <div class="field"><label for="sel">Độ co giãn giá của cầu</label><input class="input" id="sel" type="number" step="0.1" max="0" value="${ui.elastic}" onchange="A.setNum('elastic',this.value)"></div>
-    <div class="small"><div class="muted">Hiện tại: ${fmt(s.price)} · ${fmtN(s.sold[p])} đơn/tháng</div><div>LN hiện tại: <b>${fmtM(r.base)}</b>/tháng · tồn kho ${fmtN(s.stock)}</div></div>
-  </div>
-  ${hasChange(p) ? `<div class="hint warn" style="margin-top:16px">${ic('alert-triangle')}<span>${PLATFORMS[p].name} thay đổi phí từ <b>${POLICIES[p].effective}</b>: tổng % phí ${pct(feePct(p, s.ind, 'cur'))} → <b>${pct(feePct(p, s.ind, 'next'))}</b>${feeFixed(p, 'next') !== feeFixed(p, 'cur') ? `, phí cố định ${fmt(feeFixed(p, 'cur'))} → ${fmt(feeFixed(p, 'next'))}/đơn` : ''}.</span></div>` : `<div class="hint" style="margin-top:16px">${ic('info')}<span>${PLATFORMS[p].name} chưa có thay đổi chính sách – mô phỏng dùng biểu phí hiện tại.</span></div>`}
-  </section>
-  <div class="grid g3">${r.sc.slice(0, 4).map(card).join('')}</div>
-  <div class="grid g2" style="align-items:start">
-    <section class="card"><div class="card-h"><div class="title">${ic('sliders-horizontal')}<h2>What-if tùy chỉnh</h2></div><button class="btn btn-ghost btn-sm" onclick="ui.wi={price:0,voucher:0,ads:0,fee:0};rerender()">Đặt lại</button></div>
-      <div class="stack">${[['price', 'Thay đổi giá bán', -20, 20, '%'], ['voucher', 'Thay đổi voucher', -100, 100, '%'], ['ads', 'Thay đổi ngân sách quảng cáo', -100, 100, '%'], ['fee', 'Phí sàn tăng thêm (giả định)', 0, 5, ' điểm %']].map(([k, l, mn, mx, u]) => `
-        <div class="field"><div class="row between"><label for="wi-${k}">${l}</label><b class="small">${ui.wi[k] > 0 ? '+' : ''}${ui.wi[k]}${u}</b></div><input id="wi-${k}" type="range" min="${mn}" max="${mx}" step="${k === 'fee' ? 0.5 : 5}" value="${ui.wi[k]}" onchange="A.wi('${k}',this.value)"></div>`).join('')}</div>
-    </section>
-    ${card(r.sc[4])}
-  </div>
-  <section class="card"><div class="card-h"><div class="title">${ic('bar-chart-big')}<h2>So sánh lợi nhuận các kịch bản</h2></div></div><div class="chart-box sm"><canvas id="c-sim"></canvas></div></section>
-  ${pick ? `<section class="ai-box"><div class="ai-h">${ic('route')} Bạn đã chọn: ${pick.name} – các bước tiếp theo</div>
-    <ul class="small">${NEXT_STEPS[pick.key].map(x => `<li>${x}</li>`).join('')}</ul>
-    <div class="row wrap" style="margin-top:14px"><button class="btn btn-primary" onclick="A.addRec()">${ic('plus')} Thêm vào đề xuất</button><a class="btn btn-ghost" href="#/allocate">Xem phân bổ đa sàn</a></div>
-    <p class="xs muted" style="margin-top:10px">AI chỉ hỗ trợ ra quyết định; bạn tự thực hiện thay đổi trên gian hàng.</p></section>`
-    : `<div class="hint">${ic('mouse-pointer-click')}<span>Chọn một kịch bản để xem các bước tiếp theo và đưa vào đề xuất.</span></div>`}`;
-};
-AFTER.simulate = () => {
-  const s = skuBy(ui.simSku), r = simulate(s, ui.simPlat, ui.elastic);
-  mkChart('c-sim', { type: 'bar', data: { labels: r.sc.map(x => x.key === 5 ? 'What-if' : 'KB' + x.key + ': ' + x.name), datasets: [{ label: 'Lợi nhuận/tháng (tr)', data: r.sc.map(x => +(x.profit / 1e6).toFixed(2)), backgroundColor: r.sc.map(x => x === r.best ? '#10b981' : x.key === ui.simPick ? '#6d28d9' : '#c4b5fd'), borderRadius: 8 }, { type: 'line', label: 'Hiện tại', data: r.sc.map(() => +(r.base / 1e6).toFixed(2)), borderColor: '#94a3b8', borderDash: [6, 4], pointRadius: 0 }] }, options: baseOpts });
-};
-
-// ---------- Allocate (B12) ----------
-VIEWS.allocate = () => {
-  const a = allocate();
-  const pLines = PKEYS.map(p => ({ p, ads: ui.adsBudget * a.pShare[p], promo: ui.promoBudget * a.pShare[p], stock: sum(a.rows.map(r => r.s.stock * r.share[p])), profit: a.pScore[p] }));
-  const totalOrders = sum(SKUS.map(s => sum(PKEYS.map(p => s.sold[p])))) / 30;
-  return `<section class="card"><div class="card-h"><div class="title">${ic('settings-2')}<h2>Giới hạn & mục tiêu</h2></div><span class="badge">Mục tiêu: tối đa LN toàn gian hàng</span></div>
-    <div class="grid g3">
-      <div class="field"><label for="ab">Ngân sách quảng cáo/tháng</label><input class="input" id="ab" type="number" step="1000000" value="${ui.adsBudget}" onchange="A.setNum('adsBudget',this.value)"></div>
-      <div class="field"><label for="pb">Ngân sách khuyến mãi/tháng</label><input class="input" id="pb" type="number" step="1000000" value="${ui.promoBudget}" onchange="A.setNum('promoBudget',this.value)"></div>
-      <div class="field"><label for="cap">Năng lực xử lý đơn/ngày</label><input class="input" id="cap" type="number" step="10" value="${ui.capacity}" onchange="A.setNum('capacity',this.value)"></div>
-    </div>
-    ${totalOrders > ui.capacity ? `<div class="hint bad" style="margin-top:16px">${ic('alert-octagon')}<span>Dự kiến ~${fmtN(totalOrders)} đơn/ngày, vượt năng lực ${fmtN(ui.capacity)} đơn/ngày. Cần tăng nhân sự kho hoặc giảm phân bổ cho SKU lợi nhuận thấp.</span></div>` : `<div class="hint ok" style="margin-top:16px">${ic('check-circle-2')}<span>Dự kiến ~${fmtN(totalOrders)} đơn/ngày, trong giới hạn năng lực vận hành.</span></div>`}
-  </section>
-  <div class="grid g3">${pLines.map(x => `<div class="card stack-sm"><div class="row between">${plat(x.p)}<span class="badge">${pct(a.pShare[x.p], 0)} trọng số</span></div>
-    <div class="k-val" style="font-size:22px;font-weight:700">${fmtM(x.profit)}<span class="small muted" style="font-weight:500"> LN dự kiến/tháng</span></div>
-    <div class="small row between"><span class="muted">Ngân sách QC</span><b>${fmtM(x.ads)}</b></div>
-    <div class="small row between"><span class="muted">Ngân sách KM</span><b>${fmtM(x.promo)}</b></div>
-    <div class="small row between"><span class="muted">Tồn kho phân bổ</span><b>${fmtN(x.stock)} sp</b></div></div>`).join('')}</div>
-  <section class="card"><div class="card-h"><div class="title">${ic('git-fork')}<h2>Đề xuất phân bổ theo SKU</h2></div><div class="row small">${PKEYS.map(p => plat(p)).join('')}</div></div>
-    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn ưu tiên</th><th style="min-width:220px">Phân bổ tồn kho</th><th class="num">Shopee</th><th class="num">TikTok</th><th class="num">Lazada</th><th>Ghi chú</th></tr>
-    ${a.rows.map(r => `<tr><td><div class="bold small">${r.s.name}</div><div class="xs muted">${r.s.sku} · tồn ${fmtN(r.s.stock)}</div></td><td>${r.tot > 1 ? plat(r.top) : '<span class="badge bad">Không sàn nào có lãi</span>'}</td>
-      <td><div class="stackbar">${PKEYS.map(p => `<i style="width:${r.share[p] * 100}%;background:${PLATFORMS[p].color}" title="${PLATFORMS[p].name} ${pct(r.share[p], 0)}"></i>`).join('')}</div></td>
-      ${PKEYS.map(p => `<td class="num">${fmtN(r.s.stock * r.share[p])}</td>`).join('')}
-      <td class="xs">${PKEYS.filter(p => unitProfit(r.s, p, 'next') <= 0).map(p => `<span class="badge bad">Dừng đẩy ${PLATFORMS[p].short}</span>`).join(' ') || '<span class="muted">—</span>'}</td></tr>`).join('')}
-    </table></div>
-    <p class="xs muted" style="margin-top:12px">Phương pháp MVP: phân bổ theo trọng số (LN/đơn sau chính sách mới × sản lượng). Giai đoạn 2: bài toán tối ưu có ràng buộc tồn kho, ngân sách và năng lực vận hành.</p></section>`;
-};
-
-// ---------- Alerts (B8) ----------
-VIEWS.alerts = () => {
-  const list = notifications();
-  return `<section class="card"><div class="card-h"><div class="title">${ic('bell')}<h2>Thông báo (${list.length})</h2></div><button class="btn btn-ghost btn-sm" onclick="A.readAll()">${ic('check-check')} Đánh dấu đã đọc tất cả</button></div>
-  <div class="stack-sm">${list.map(n => { const un = S.read.indexOf(n.id) < 0; const pol = n.type === 'policy'; return `<div class="notif ${un ? 'unread' : ''}">
-    <span class="ico" style="background:${pol ? 'var(--warn-bg)' : 'var(--bad-bg)'};color:${pol ? 'var(--warn)' : 'var(--bad)'}">${ic(pol ? 'file-warning' : 'trending-down')}</span>
-    <div style="flex:1;min-width:0"><div class="row between wrap"><b class="small">${n.title}</b><span class="xs muted">${n.time}</span></div><p class="small muted" style="margin-top:2px">${n.body}</p>
-      <div class="row wrap" style="margin-top:10px">${pol ? `<span class="badge warn">Yêu cầu cập nhật</span><button class="btn btn-primary btn-sm" onclick="A.openNotif('${n.id}')">Xem tác động SKU</button>` : `<span class="badge bad">Rủi ro lợi nhuận</span><button class="btn btn-primary btn-sm" onclick="A.openNotif('${n.id}','${n.sku}','${n.plat}')">Mô phỏng phương án</button>`}${un ? '<span class="badge">Mới</span>' : ''}</div></div></div>`; }).join('')}</div></section>`;
-};
-
-// ---------- Report (B13, B14) ----------
-function aiRecs() {
-  const rows = impactRows().filter(r => r.delta < 0).sort((a, b) => a.monthly - b.monthly).slice(0, 5);
-  return rows.map(r => {
-    const sim = simulate(r.s, r.p, -1.3), b = sim.best;
-    return { id: 'R-' + r.s.sku + '-' + r.p, sku: r.s.sku, name: r.s.name, plat: r.p, scn: b.name, text: b.desc, gain: b.profit - sim.sc[0].profit, profit: b.profit };
-  });
-}
-VIEWS.report = () => {
-  const tabs = `<div class="tabs"><button class="${ui.reportTab === 'recs' ? 'on' : ''}" onclick="A.set('reportTab','recs')">Báo cáo & đề xuất</button><button class="${ui.reportTab === 'track' ? 'on' : ''}" onclick="A.set('reportTab','track')">Theo dõi hiệu quả</button></div>`;
-  if (ui.reportTab === 'track') {
-    const done = TRACKING.actual.filter(x => x != null);
-    const mape = sum(done.map((x, i) => Math.abs(x - TRACKING.forecast[i]) / x)) / done.length;
-    return `${tabs}<div class="grid g4">
-      ${kpi('target', 'Độ chính xác dự báo', pct(1 - mape), '<span class="muted">1 − MAPE, 5 tuần</span>', 'ok')}
-      ${kpi('piggy-bank', 'LN thực tế (5 tuần)', sum(done) + ' tr', `<span class="muted">Dự báo ${sum(TRACKING.forecast.slice(0, done.length))} tr</span>`)}
-      ${kpi('check-circle-2', 'Đề xuất đã áp dụng', Object.keys(S.recs).filter(k => S.recs[k] === 'ok').length + S.custom.length, '<span class="muted">đang được theo dõi</span>')}
-      ${kpi('alert-triangle', 'SKU giảm hiệu quả', 1, '<span class="muted">Váy hoa midi trên Lazada</span>', 'warn')}
-    </div>
-    <section class="card"><div class="card-h"><div class="title">${ic('activity')}<h2>Lợi nhuận thực tế vs dự báo</h2></div><span class="small muted">triệu đồng/tuần</span></div><div class="chart-box"><canvas id="c-track"></canvas></div></section>
-    <section class="card"><div class="card-h"><div class="title">${ic('table-2')}<h2>Hiệu quả theo SKU</h2></div></div><div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Chiến lược</th><th class="num">LN dự báo</th><th class="num">LN thực tế</th><th class="num">Chênh lệch</th><th>Đánh giá</th></tr>
-      ${SKUS.slice(0, 6).map((s, i) => { const f = sum(PKEYS.map(p => unitProfit(s, p, 'next') * s.sold[p])) / 1e6, act = f * [1.04, 0.97, 1.08, 0.92, 1.01, 0.85][i], d = act - f; return `<tr><td><div class="bold small">${s.name}</div><div class="xs muted">${s.sku}</div></td><td class="small">${['Flash Sale trước hiệu lực', 'Tăng giá bù phí', 'Tối ưu KM/QC', 'Giữ nguyên giá', 'Tối ưu KM/QC', 'Tăng giá bù phí'][i]}</td><td class="num">${f.toFixed(1)} tr</td><td class="num">${act.toFixed(1)} tr</td><td class="num ${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${d.toFixed(1)} tr</td><td>${Math.abs(d / f) < 0.05 ? '<span class="badge ok">Đúng dự báo</span>' : d > 0 ? '<span class="badge ok">Vượt dự báo</span>' : '<span class="badge warn">Cần xem lại</span>'}</td></tr>`; }).join('')}
-    </table></div><p class="xs muted" style="margin-top:12px">Dữ liệu thực tế mới được đưa ngược vào Baseline để cải thiện dự báo các lần sau.</p></section>`;
-  }
-  const recs = aiRecs(), c = totals('cur'), n = totals('next');
-  const gain = sum(recs.map(r => r.gain));
-  const st = id => S.recs[id];
-  const recRow = r => `<div class="notif"><span class="ico" style="background:var(--p-100);color:var(--p)">${ic('lightbulb')}</span>
-    <div style="flex:1;min-width:0"><div class="row between wrap"><b class="small">${r.name} · ${plat(r.plat)}</b><span class="badge ok">+${fmtM(r.gain)}/tháng</span></div>
-    <p class="small" style="margin-top:4px"><b>${r.scn}:</b> ${r.text}</p>
-    <div class="row wrap" style="margin-top:10px">${st(r.id) ? `<span class="badge ${st(r.id) === 'ok' ? 'ok' : 'grey'}">${st(r.id) === 'ok' ? 'Đã chấp nhận' : 'Đã từ chối'}</span><button class="btn btn-ghost btn-sm" onclick="delete S.recs['${r.id}'];save();rerender()">Hoàn tác</button>`
-    : `<button class="btn btn-ok btn-sm" onclick="A.rec('${r.id}','ok')">${ic('check')} Chấp nhận</button><button class="btn btn-danger btn-sm" onclick="A.rec('${r.id}','no')">${ic('x')} Từ chối</button><button class="btn btn-ghost btn-sm" onclick="A.simFor('${r.sku}','${r.plat}')">${ic('pencil')} Điều chỉnh</button>`}</div></div></div>`;
-  return `${tabs}
-  <div class="grid g4">
-    ${kpi('file-warning', 'Chính sách thay đổi', POLICY_DOCS.filter(d => d.status === 'upcoming').length, '<span class="muted">Shopee 2 · TikTok 1</span>', 'warn')}
-    ${kpi('trending-down', 'LN giảm nếu không làm gì', fmtM(c.profit - n.profit), '<span class="muted">mỗi tháng</span>', 'bad')}
-    ${kpi('trending-up', 'LN phục hồi nhờ đề xuất', fmtM(gain), '<span class="muted">top 5 SKU ảnh hưởng nhất</span>', 'ok')}
-    ${kpi('clipboard-check', 'Đã xử lý', `${Object.keys(S.recs).length}/${recs.length}`, '<span class="muted">đề xuất AI</span>')}
-  </div>
-  <section class="ai-box"><div class="ai-h">${ic('sparkles')} Tóm tắt báo cáo</div><ul class="small">
-    <li>Shopee tăng phí cố định (Mỹ phẩm 13%, Thời trang 12%) và thêm 3.000đ/đơn từ 01/12/2026; TikTok Shop tăng phí thanh toán lên 5% từ 15/12/2026.</li>
-    <li>${new Set(impactRows().filter(r => r.delta < 0).map(r => r.s.sku)).size} SKU bị ảnh hưởng; giữ nguyên chiến lược sẽ làm LN giảm ${pct((c.profit - n.profit) / c.profit)}.</li>
-    <li>Áp dụng các đề xuất dưới đây giúp phục hồi khoảng ${fmtM(gain)}/tháng. Xem thêm <a href="#/allocate">phân bổ đa sàn</a>.</li></ul></section>
-  <section class="card"><div class="card-h"><div class="title">${ic('list-todo')}<h2>Đề xuất của AI</h2></div><span class="small muted">Bạn là người quyết định cuối cùng</span></div><div class="stack-sm">${recs.map(recRow).join('')}</div></section>
-  ${S.custom.length ? `<section class="card"><div class="card-h"><div class="title">${ic('user-check')}<h2>Đề xuất bạn đã chọn từ mô phỏng</h2></div></div><div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn</th><th>Kịch bản</th><th class="num">Giá</th><th class="num">LN/tháng</th><th class="num">So với hiện tại</th><th></th></tr>
-    ${S.custom.map((x, i) => `<tr><td class="bold small">${x.sku}</td><td>${plat(x.plat)}</td><td class="small">${x.scn}</td><td class="num">${fmt(x.price)}</td><td class="num">${fmtM(x.profit)}</td><td class="num ${x.vs < 0 ? 'neg' : 'pos'}">${fmtM(x.vs)}</td><td><button class="icon-btn" aria-label="Xóa" onclick="S.custom.splice(${i},1);save();rerender()">${ic('trash-2')}</button></td></tr>`).join('')}</table></div></section>` : ''}`;
-};
-AFTER.report = () => {
-  if (ui.reportTab !== 'track') return;
-  mkChart('c-track', { type: 'line', data: { labels: TRACKING.weeks, datasets: [{ label: 'Dự báo', data: TRACKING.forecast, borderColor: '#c4b5fd', borderDash: [6, 4], tension: .3 }, { label: 'Thực tế', data: TRACKING.actual, borderColor: '#6d28d9', backgroundColor: 'rgba(109,40,217,.08)', fill: true, tension: .3 }] }, options: Object.assign({}, baseOpts, { scales: { x: { grid: { display: false } }, y: { grid: { color: '#f1f0f7' } } } }) });
-};
-
-// ---------- Assistant ----------
-function answer(q) {
-  const t = q.toLowerCase();
-  const rows = impactRows();
-  if (/lỗ|thua/.test(t)) {
-    const l = rows.filter(r => r.b.profit < 0);
-    return l.length ? 'Sau chính sách mới, các cặp SKU–sàn sẽ lỗ:\n' + l.map(r => `• ${r.s.name} trên ${PLATFORMS[r.p].name}: ${fmt(r.b.profit)}/đơn`).join('\n') + '\nGợi ý: mở “Mô phỏng chiến lược” để thử tăng giá hoặc giảm voucher.' : 'Hiện không có SKU nào lỗ sau chính sách mới.';
-  }
-  if (/shopee|phí/.test(t) && !/sàn nào/.test(t)) return `Shopee thay đổi từ ${POLICIES.SHO.effective}:\n• Phí cố định Mỹ phẩm 10% → 13%, Thời trang 10% → 12%\n• Thêm phí hạ tầng 3.000đ/đơn\nTikTok Shop: phí thanh toán 4% → 5% từ ${POLICIES.TTK.effective}.\nLazada: chưa có thay đổi.`;
-  if (/sàn nào|nên bán|ưu tiên/.test(t)) {
-    const a = allocate(); const top = PKEYS.slice().sort((x, y) => a.pScore[y] - a.pScore[x]);
-    return `Theo lợi nhuận dự kiến sau chính sách mới, thứ tự ưu tiên: ${top.map(p => PLATFORMS[p].name + ' (' + pct(a.pShare[p], 0) + ')').join(' → ')}.\nChi tiết từng SKU xem ở “Phân bổ đa sàn”.`;
-  }
-  if (/lợi nhuận|tổng/.test(t)) { const c = totals('cur'), n = totals('next'); return `Lợi nhuận tháng hiện tại: ${fmtM(c.profit)} (biên ${pct(c.profit / c.rev)}).\nNếu giữ nguyên chiến lược sau chính sách mới: ${fmtM(n.profit)} (giảm ${fmtM(c.profit - n.profit)}).`; }
-  const s = SKUS.find(x => t.indexOf(x.sku.toLowerCase()) >= 0 || t.indexOf(x.name.toLowerCase().split(' ').slice(0, 2).join(' ')) >= 0);
-  if (s) { const r = simulate(s, 'SHO', -1.3); return `${s.name} (${s.sku}) trên Shopee: LN/đơn ${fmt(unitProfit(s, 'SHO', 'cur'))} → ${fmt(unitProfit(s, 'SHO', 'next'))}.\nPhương án tốt nhất: ${r.best.name} – LN dự kiến ${fmtM(r.best.profit)}/tháng.`; }
-  return 'Mình có thể trả lời về: thay đổi phí của từng sàn, SKU nào sẽ lỗ, nên ưu tiên bán sàn nào, tổng lợi nhuận, hoặc một sản phẩm cụ thể (VD: “Serum Vitamin C”).\nLưu ý: số liệu là dữ liệu mô phỏng.';
-}
-VIEWS.assistant = () => {
-  const msgs = [{ me: false, text: `Xin chào ${S.user.name.split(' ').pop()}! Mình là trợ lý AI của Platform-Shock. Hỏi mình về chính sách, chi phí, lợi nhuận hoặc đề xuất nhé.` }].concat(S.chat);
-  return `<section class="card chat"><div class="msgs" id="msgs">${msgs.map(m => `<div class="msg ${m.me ? 'me' : 'ai'}">${esc(m.text)}</div>`).join('')}</div>
-    <div class="chips" style="margin-top:12px">${['Shopee thay đổi phí gì?', 'SKU nào sẽ bị lỗ?', 'Nên ưu tiên bán sàn nào?', 'Tổng lợi nhuận thay đổi ra sao?', 'Serum Vitamin C nên làm gì?'].map(x => `<button onclick="A.ask('${x}')">${x}</button>`).join('')}</div>
-    <form class="composer" onsubmit="event.preventDefault();A.ask()"><input class="input" id="q" placeholder="Nhập câu hỏi…" autocomplete="off" aria-label="Câu hỏi"><button class="btn btn-primary" aria-label="Gửi">${ic('send')}</button>${S.chat.length ? `<button type="button" class="btn btn-ghost" onclick="A.clearChat()" aria-label="Xóa hội thoại">${ic('rotate-ccw')}</button>` : ''}</form></section>`;
-};
-AFTER.assistant = () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; const q = $('#q'); if (q) q.focus(); };
-
-// ---------- History ----------
-VIEWS.history = () => {
-  const tabs = `<div class="tabs"><button class="${ui.histTab === 'policy' ? 'on' : ''}" onclick="A.set('histTab','policy')">Lịch sử chính sách</button><button class="${ui.histTab === 'act' ? 'on' : ''}" onclick="A.set('histTab','act')">Hoạt động tài khoản</button></div>`;
-  if (ui.histTab === 'act') return `${tabs}<section class="card">${S.activity.length ? `<div class="timeline">${S.activity.map(a => `<div class="tl"><span class="dot">${ic('circle-dot')}</span><div><div class="small bold">${esc(a.text)}</div><div class="xs muted">${a.t}</div></div></div>`).join('')}</div>` : '<div class="empty">Chưa có hoạt động</div>'}</section>`;
-  const order = d => d.effective.split('/').reverse().join('');
-  const docs = POLICY_DOCS.slice().sort((a, b) => order(b) > order(a) ? 1 : -1);
-  return `${tabs}<section class="card"><div class="timeline">${docs.map(d => `<div class="tl"><span class="dot" style="background:${PLATFORMS[d.plat].color}1a;color:${PLATFORMS[d.plat].color}">${ic('file-text')}</span>
-    <div style="flex:1"><div class="row wrap"><b class="small">${d.title}</b>${plat(d.plat)}<span class="badge ${d.status === 'upcoming' ? 'warn' : d.status === 'active' ? 'ok' : 'grey'}">${d.status === 'upcoming' ? 'Sắp hiệu lực' : d.status === 'active' ? 'Đang hiệu lực' : 'Đã thay thế'}</span></div>
-    <div class="small muted">${d.group} · ${d.change} · hiệu lực ${d.effective}</div></div></div>`).join('')}</div></section>`;
-};
-
-// ---------- Onboarding step 5 animation ----------
 AFTER.onboarding = () => {
   if (!$('#fin')) return;
   const steps = ['Đọc dữ liệu & chuẩn hóa giữa các sàn', 'Tính doanh thu, chi phí, lợi nhuận từng SKU', 'Đánh giá hiệu quả quảng cáo & khuyến mãi', 'Phân tích tốc độ tiêu thụ & tồn kho', 'Tạo Baseline để so sánh khi chính sách thay đổi'];
@@ -846,9 +537,381 @@ AFTER.onboarding = () => {
     if (!$('#fin-steps')) return;
     $('#fin-steps').innerHTML = steps.map((s, k) => `<div class="row">${k < i ? '<span class="pos">✓</span>' : k === i ? '<span class="muted">…</span>' : '<span class="muted">○</span>'}<span class="${k < i ? '' : 'muted'}">${s}</span></div>`).join('');
     $('#bar').style.width = (i / steps.length * 100) + '%';
-    if (i++ < steps.length) setTimeout(tick, 550); else $('#fin-btn').hidden = false;
+    if (i++ < steps.length) setTimeout(tick, 450); else $('#fin-btn').hidden = false;
   };
   tick();
+};
+
+// ---------- Dashboard (M4) ----------
+function kpi(icon, label, val, sub, tone) {
+  return `<div class="card kpi"><div class="k-label"><span class="k-ico" ${tone ? `style="background:var(--${tone}-bg);color:var(--${tone})"` : ''}>${ic(icon)}</span>${label}</div><div class="k-val">${val}</div><div class="k-sub">${sub}</div></div>`;
+}
+if (window.Chart) { Chart.defaults.font.family = 'Inter'; Chart.defaults.color = '#64748b'; }
+function mkChart(id, cfg) { const el = document.getElementById(id); if (el && window.Chart) charts.push(new Chart(el, cfg)); }
+const colors = PKEYS.map(p => PLATFORMS[p].color);
+const baseOpts = { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } } }, scales: { x: { grid: { display: false } }, y: { grid: { color: '#f1f0f7' }, beginAtZero: true } } };
+const groupBadge = g => `<span class="badge ${g === 'Lãi cao' ? 'ok' : g === 'Lãi thấp' ? 'warn' : 'bad'}">${esc(g)}</span>`;
+
+LOAD.dashboard = async () => { D.dash = await api('/api/analysis/dashboard'); };
+VIEWS.dashboard = () => {
+  const d = D.dash, k = d.kpi;
+  if (!k.totalSkus) return emptyData();
+  const g = k.revenueGrowth;
+  return `
+  <div class="hint">${ic('database')}<span>Dữ liệu: <b>${esc(d.dataFile || '—')}</b> · Baseline tháng gần nhất${d.simulatedData ? ' · <span class="badge">Dữ liệu mô phỏng</span>' : ''}</span></div>
+  <div class="grid g4">
+    ${kpi('banknote', 'Doanh thu tháng', fmtM(k.revenue), g == null ? '<span class="muted">chưa có lịch sử</span>' : `<span class="${g >= 0 ? 'pos' : 'neg'}">${g >= 0 ? '▲' : '▼'} ${pct(Math.abs(g))}</span> <span class="muted">so với tháng trước</span>`)}
+    ${kpi('piggy-bank', 'Lợi nhuận ròng', fmtM(k.profit), `<span class="muted">Biên LN</span> <b>${pct(k.margin)}</b>`)}
+    ${kpi('trending-down', 'LN sau chính sách mới', fmtM(k.profitAfterPolicy), `<span class="neg">▼ ${fmtM(k.profitDrop)}/tháng</span>`, 'bad')}
+    ${kpi('alert-triangle', 'SKU bị ảnh hưởng', `${k.affectedSkus}/${k.totalSkus}`, `<span class="neg">${k.losingPairs} cặp SKU–sàn đang lỗ</span>`, 'warn')}
+  </div>
+  <div class="grid g2">
+    <section class="card"><div class="card-h"><div class="title">${ic('line-chart')}<h2>Lợi nhuận ${d.history.months.length} tháng theo sàn</h2></div><span class="small muted">triệu đồng</span></div><div class="chart-box">${d.history.months.length ? '<canvas id="c-line"></canvas>' : '<div class="empty">Chưa có dữ liệu lịch sử</div>'}</div></section>
+    <section class="card"><div class="card-h"><div class="title">${ic('bar-chart-3')}<h2>Doanh thu & lợi nhuận theo sàn</h2></div><span class="small muted">tháng này</span></div><div class="chart-box"><canvas id="c-bar"></canvas></div></section>
+  </div>
+  <div class="grid g2">
+    <section class="card"><div class="card-h"><div class="title">${ic('trophy')}<h2>Hiệu quả SKU</h2></div><a class="btn btn-ghost btn-sm" href="#/profit">Xem chi tiết ${ic('arrow-right')}</a></div>
+      <div class="table-wrap"><table class="t"><tr><th>SKU</th><th class="num">Doanh thu</th><th class="num">Lợi nhuận</th><th class="num">Biên</th><th>Nhóm</th></tr>
+      ${d.skuPerformance.map(x => `<tr><td><div class="bold small">${esc(x.name)}</div><div class="xs muted">${esc(x.sku)}</div></td><td class="num">${fmtM(x.revenue)}</td><td class="num ${x.profit < 0 ? 'neg' : ''}">${fmtM(x.profit)}</td><td class="num">${pct(x.margin)}</td><td>${groupBadge(x.group)}</td></tr>`).join('')}
+      </table></div></section>
+    <div class="stack">
+      <section class="card"><div class="card-h"><div class="title">${ic('pie-chart')}<h2>Tỷ trọng doanh thu</h2></div></div><div class="chart-box sm"><canvas id="c-pie"></canvas></div></section>
+      <section class="ai-box"><div class="ai-h">${ic('sparkles')} AI tóm tắt</div><ul class="small">${d.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
+        <div class="row wrap" style="margin-top:14px"><a class="btn btn-primary btn-sm" href="#/profit">Xem tác động SKU</a><a class="btn btn-ghost btn-sm" href="#/simulate">Mô phỏng chiến lược</a></div></section>
+    </div>
+  </div>`;
+};
+AFTER.dashboard = () => {
+  const d = D.dash; if (!d || !d.kpi.totalSkus) return;
+  const bp = p => d.byPlatform.find(x => x.platform === p);
+  mkChart('c-line', { type: 'line', data: { labels: d.history.months, datasets: PKEYS.map((p, i) => ({ label: PLATFORMS[p].name, data: d.history.profit[p], borderColor: colors[i], backgroundColor: colors[i], tension: .35, pointRadius: 3 })) }, options: baseOpts });
+  mkChart('c-bar', { type: 'bar', data: { labels: PKEYS.map(pname), datasets: [{ label: 'Doanh thu (tr)', data: PKEYS.map(p => bp(p).revenue / 1e6), backgroundColor: '#ddd6fe', borderRadius: 8 }, { label: 'Lợi nhuận (tr)', data: PKEYS.map(p => bp(p).profit / 1e6), backgroundColor: '#6d28d9', borderRadius: 8 }] }, options: baseOpts });
+  mkChart('c-pie', { type: 'doughnut', data: { labels: PKEYS.map(pname), datasets: [{ data: PKEYS.map(p => bp(p).revenue), backgroundColor: colors, borderWidth: 0 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'right', labels: { usePointStyle: true, boxWidth: 8 } } } } });
+};
+
+// ---------- Business ----------
+LOAD.business = async () => { await refreshCompany(); initCoEdit(); D.shops = await api('/api/company/shops'); };
+VIEWS.business = () => `<form onsubmit="A.saveCompany(event)">${companyCard(true)}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn btn-primary">${ic('save')} Lưu thông tin</button></div></form>
+  ${industryEditor()}
+  <section class="card"><div class="card-h"><div class="title">${ic('store')}<h2>Danh sách gian hàng (${D.shops.length})</h2></div><span class="badge ${SES.co.connected ? 'ok' : 'grey'}">${SES.co.connected ? 'Đã kết nối bằng file mẫu' : 'Chưa kết nối'}</span></div>
+    <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Ngành hàng</th><th>Nguồn dữ liệu</th><th>Cập nhật</th></tr>
+    ${D.shops.map(x => `<tr><td class="bold">${esc(x.code)}</td><td>${plat(x.platform)}</td><td>${esc(x.industryName)}</td><td class="small">${esc(x.source)}</td><td class="small muted">${SES.co.dataUpdatedAt ? new Date(SES.co.dataUpdatedAt).toLocaleDateString('vi-VN') : '—'}</td></tr>`).join('')}</table></div></section>`;
+
+// ---------- SKU ----------
+LOAD.sku = async () => {
+  await refreshCompany();
+  D.skus = await api(`/api/skus?q=${encodeURIComponent(ui.skuQ)}&industry=${encodeURIComponent(ui.skuInd)}`);
+};
+VIEWS.sku = () => {
+  const list = D.skus;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('package')}<h2>Danh mục sản phẩm (${list.length})</h2></div>
+    <div class="row wrap"><input class="input input-sm" style="width:220px" placeholder="Tìm SKU, tên sản phẩm…" value="${esc(ui.skuQ)}" onchange="A.set('skuQ',this.value)" aria-label="Tìm SKU">
+    <select class="input input-sm" onchange="A.set('skuInd',this.value)" aria-label="Lọc ngành"><option value="ALL">Tất cả ngành</option>${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${ui.skuInd === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+    <button class="btn btn-ghost btn-sm" onclick="A.template()">${ic('download')} File mẫu</button></div></div>
+    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Ngành</th><th class="num">Giá bán</th><th class="num">Giá vốn</th><th class="num">Đóng gói + ship</th><th class="num">QC/đơn</th><th class="num">Voucher/đơn</th><th class="num">Tồn kho</th><th class="num">Đã bán (S/T/L)</th><th class="num">Tỷ lệ hoàn</th></tr>
+    ${list.map(s => `<tr><td><div class="bold small">${esc(s.name)}</div><div class="xs muted">${esc(s.code)}</div></td><td><span class="badge grey">${esc(indName(s.industry))}</span></td><td class="num">${fmt(s.price)}</td><td class="num">${fmt(s.cost)}</td><td class="num">${fmt(s.pack + s.ship)}</td><td class="num">${fmt(s.ads)}</td><td class="num">${fmt(s.voucher)}</td>
+    <td class="num">${fmtN(s.stock)}${s.lowStock ? ' <span class="badge warn">Thấp</span>' : ''}</td><td class="num">${PKEYS.map(p => s.sold[p] || 0).join(' / ')}</td><td class="num ${s.highReturn ? 'neg' : ''}">${pct(s.returnRate)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">Không tìm thấy SKU phù hợp</td></tr>`}
+    </table></div></section>
+  <section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Cập nhật dữ liệu</h2></div></div>${uploadBlock()}</section>`;
+};
+
+// ---------- Policy (B6, B7 – TN1) ----------
+const POL_ST = { upcoming: ['warn', 'Sắp hiệu lực'], active: ['ok', 'Đang hiệu lực'], expired: ['grey', 'Đã thay thế'] };
+LOAD.policy = async () => {
+  if (ui.polTab === 'lib') { D.docs = await api('/api/policies/docs'); return; }
+  const inds = Object.keys(INDS());
+  if (!ui.polInd || inds.indexOf(ui.polInd) < 0) ui.polInd = inds[0] || '*';
+  if (ui.polPlats.length) D.cmp = await api(`/api/policies/compare?platforms=${ui.polPlats.join(',')}&groups=${encodeURIComponent(ui.polGroups.join('|'))}&industry=${encodeURIComponent(ui.polInd)}&price=${ui.polPrice}`);
+};
+function cellView(c) {
+  if (c.text != null) return `<td class="small">${esc(c.text)}</td>`;
+  const f = c.unit === '%' ? (v => pct(v)) : fmt;
+  return `<td class="nowrap">${f(c.current)}${c.changed ? ` → <b class="${c.next > c.current ? 'neg' : 'pos'}">${f(c.next)}</b> <span class="badge ${c.next > c.current ? 'bad' : 'ok'}">${c.next > c.current ? 'Tăng' : 'Giảm'}</span>` : ' <span class="badge grey">Giữ nguyên</span>'}</td>`;
+}
+function extractionCard() {
+  const d = ui.polDoc;
+  if (!d) return '';
+  if (d.busy) return `<div class="ai-box" style="margin-bottom:16px"><div class="ai-h">${ic('loader-2', 'spin')} AI đang đọc hiểu: ${esc(d.name)}</div><p class="small muted">Đang phân loại và trích xuất nội dung…</p></div>`;
+  const x = d.res.extraction, rq = d.res.confirmRequest, isFixed = rq.feeType === 'fixed';
+  const v = n => n == null ? '' : (isFixed ? n : +(n * 100).toFixed(4));
+  const conf = x.confidence >= 0.8 ? 'ok' : x.confidence >= 0.5 ? 'warn' : 'bad';
+  return `<form class="ai-box" style="margin-bottom:16px" onsubmit="A.confirmPolicy(event)">
+    <div class="ai-h">${ic('sparkles')} Kết quả trích xuất: ${esc(d.name)} <span class="badge ${conf}">Độ tin cậy ${pct(x.confidence, 0)}</span></div>
+    <div class="hint ${x.missing.length ? 'warn' : ''}" style="margin-bottom:12px">${ic(x.missing.length ? 'alert-triangle' : 'info')}<span>${esc(d.res.warning)}</span></div>
+    <div class="grid g3">
+      <div class="field"><label>Sàn</label><select class="input" name="platform">${PKEYS.map(p => `<option value="${p}" ${rq.platform === p ? 'selected' : ''}>${pname(p)}</option>`).join('')}</select></div>
+      <div class="field"><label>Loại phí</label><select class="input" name="feeType">${Object.entries(FEE_TYPES).map(([k, l]) => `<option value="${k}" ${rq.feeType === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>Ngành áp dụng</label><select class="input" name="industry"><option value="">Tất cả ngành</option>${Object.entries(INDS()).map(([k, n]) => `<option value="${esc(k)}" ${rq.industry === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <div class="field"><label>Mức cũ (${isFixed ? 'đ/đơn' : '%'})</label><input class="input" name="oldValue" type="number" step="any" min="0" value="${v(rq.oldValue)}"></div>
+      <div class="field"><label>Mức mới (% hoặc đ/đơn với phí cố định)</label><input class="input" name="newValue" type="number" step="any" min="0" value="${v(rq.newValue)}" required></div>
+      <div class="field"><label>Ngày hiệu lực</label><input class="input" name="effective" type="date" value="${esc(rq.effective || '')}" required></div>
+    </div>
+    <div class="field" style="margin-top:8px"><label>Tiêu đề</label><input class="input" name="title" value="${esc(rq.title || '')}"></div>
+    <div class="row wrap" style="margin-top:14px"><button class="btn btn-primary">${ic('check')} Xác nhận & áp dụng vào tính toán</button><button type="button" class="btn btn-ghost" onclick="A.cancelPolicy()">Hủy</button></div>
+    <p class="xs muted" style="margin-top:8px">Hãy đối chiếu với văn bản gốc. Sau khi xác nhận, biểu phí "sau thay đổi" của sàn được cập nhật và mọi phân tích tác động tính lại ngay.</p>
+  </form>`;
+}
+VIEWS.policy = () => {
+  const tabs = `<div class="tabs"><button class="${ui.polTab === 'compare' ? 'on' : ''}" onclick="A.set('polTab','compare')">So sánh chính sách</button><button class="${ui.polTab === 'lib' ? 'on' : ''}" onclick="A.set('polTab','lib')">Thư viện chính sách</button></div>`;
+  if (ui.polTab === 'lib') {
+    return `${tabs}<section class="card"><div class="card-h"><div class="title">${ic('library')}<h2>Thư viện chính sách</h2></div>
+      <label class="btn btn-primary btn-sm">${ic('upload')} Tải lên văn bản chính sách<input type="file" hidden accept=".txt,.md,.docx" onchange="A.uploadPolicy(this)"></label></div>
+      <div class="hint" style="margin-bottom:16px">${ic('info')}<span>Hệ thống lưu <b>chính sách cũ gần nhất và chính sách mới</b> để phân tích. AI trích xuất: sàn, loại phí, mức phí cũ → mới, ngành hàng, ngày hiệu lực – bạn xác nhận trước khi áp dụng. Hỗ trợ .docx, .txt hoặc dán nội dung.</span></div>
+      ${extractionCard()}
+      ${ui.polDoc ? '' : `<div class="stack-sm" style="margin-bottom:16px"><textarea class="input" id="pol-text" rows="3" placeholder="Dán nội dung thông báo, VD: Shopee điều chỉnh phí cố định ngành Mỹ phẩm từ 10% lên 13%, áp dụng từ ngày 01/12/2026."></textarea>
+        <div><button class="btn btn-soft btn-sm" onclick="A.extractText()">${ic('sparkles')} AI đọc văn bản</button></div></div>`}
+      <div class="table-wrap"><table class="t"><tr><th>Mã</th><th>Sàn</th><th>Chính sách</th><th>Nhóm</th><th>Ngành</th><th>Thay đổi</th><th>Hiệu lực</th><th>Trạng thái</th></tr>
+      ${D.docs.map(d => `<tr><td class="xs muted">${esc(d.code)}</td><td>${plat(d.platform)}</td><td class="bold small">${esc(d.title)}</td><td class="small">${esc(d.group)}</td><td class="small">${esc(d.industries)}</td><td class="small">${esc(d.change)}</td><td class="small nowrap">${fdate(d.effective)}</td><td><span class="badge ${(POL_ST[d.status] || POL_ST.active)[0]}">${(POL_ST[d.status] || POL_ST.active)[1]}</span></td></tr>`).join('')}</table></div></section>`;
+  }
+  const c = D.cmp, price = ui.polPrice;
+  const maxC = c ? Math.max.apply(null, c.costs.map(x => x.next).concat([1])) : 1;
+  return `${tabs}
+  <div class="grid" style="grid-template-columns:minmax(240px,300px) 1fr;align-items:start" id="pol-grid">
+    <section class="card stack">
+      <h3>${ic('sliders-horizontal')} Bộ lọc so sánh</h3>
+      <div class="field"><label>Sàn</label><div class="listbox">${PKEYS.map(p => `<label><input type="checkbox" ${ui.polPlats.indexOf(p) >= 0 ? 'checked' : ''} onchange="A.toggleArr('polPlats','${p}')">${plat(p)}</label>`).join('')}</div></div>
+      <div class="field"><label>Nhóm chính sách</label><div class="listbox">${POLICY_GROUPS.map(g => `<label><input type="checkbox" ${ui.polGroups.indexOf(g) >= 0 ? 'checked' : ''} onchange="A.toggleArr('polGroups',${js(g)})">${g}</label>`).join('')}</div></div>
+      <div class="field"><label for="pind">Ngành hàng</label><select class="input" id="pind" onchange="A.set('polInd',this.value)">${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${ui.polInd === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div class="field"><label for="pprice">Giá bán mẫu để tính tổng phí</label><input class="input" id="pprice" type="number" min="1000" step="1000" value="${price}" onchange="A.setNum('polPrice',this.value)"></div>
+    </section>
+    <div class="stack">
+      ${c ? `<section class="card"><div class="card-h"><div class="title">${ic('table-2')}<h2>Bảng so sánh theo tiêu chí</h2></div><span class="small muted">Hiện tại → Sau thay đổi</span></div>
+        <div class="table-wrap"><table class="t"><tr><th>Tiêu chí</th>${ui.polPlats.map(p => `<th>${plat(p)}</th>`).join('')}</tr>
+        ${c.rows.map(r => `<tr><td class="bold small">${esc(r.criterion)}</td>${r.cells.map(cellView).join('')}</tr>`).join('')}
+        </table></div></section>
+      <section class="card"><div class="card-h"><div class="title">${ic('calculator')}<h2>Tổng phí sàn cho đơn ${fmt(price)} – ${esc(indName(ui.polInd))}</h2></div></div>
+        <div class="stack-sm">${c.costs.map((x, i) => `<div><div class="row between small"><span>${plat(x.platform)} ${i === 0 ? '<span class="badge ok">Thấp nhất</span>' : ''}</span><span><span class="muted">${fmt(x.current)} →</span> <b>${fmt(x.next)}</b> <span class="muted">(${pct(x.nextPct)})</span></span></div><div class="bar" style="margin-top:6px"><i style="width:${x.next / maxC * 100}%;background:${PLATFORMS[x.platform].color}"></i></div></div>`).join('')}</div></section>
+      <section class="ai-box"><div class="ai-h">${ic('sparkles')} AI phân tích</div><ul class="small">${c.insights.map(s => `<li>${esc(s)}</li>`).join('')}<li>Xem <a href="#/profit">lợi nhuận thực tế theo SKU</a>.</li></ul></section>`
+      : `<div class="card empty">Chọn ít nhất một sàn để so sánh</div>`}
+    </div>
+  </div>`;
+};
+AFTER.policy = () => { const g = $('#pol-grid'); if (g && innerWidth < 900) g.style.gridTemplateColumns = '1fr'; };
+
+// ---------- Profit (B9 TN2, B10 TN3) ----------
+LOAD.profit = async () => {
+  if (ui.profitTab === 'cmp') {
+    const skus = await ensureSkus();
+    if (!skus.length) return;
+    if (!ui.cmpSku || !skus.some(s => s.code === ui.cmpSku)) ui.cmpSku = skus[0].code;
+    D.cmp = await api(`/api/analysis/compare/${encodeURIComponent(ui.cmpSku)}?which=${ui.cmpWhich}`);
+    return;
+  }
+  D.impact = await api(`/api/analysis/impact?platform=${ui.impactPlat}&industry=${encodeURIComponent(ui.impactInd)}&sort=${ui.impactSort}`);
+};
+VIEWS.profit = () => {
+  const tabs = `<div class="tabs"><button class="${ui.profitTab === 'impact' ? 'on' : ''}" onclick="A.set('profitTab','impact')">Tác động theo SKU (TN2)</button><button class="${ui.profitTab === 'cmp' ? 'on' : ''}" onclick="A.set('profitTab','cmp')">So sánh lợi nhuận đa sàn (TN3)</button></div>`;
+  if (ui.profitTab === 'cmp') return tabs + (D.cmp ? viewCompare() : emptyData());
+  const im = D.impact, s = im.summary, rows = im.rows;
+  if (!s.totalPairs && ui.impactPlat === 'ALL' && ui.impactInd === 'ALL') return tabs + emptyData();
+  return `${tabs}
+  <div class="grid g4">
+    ${kpi('list-checks', 'Cặp SKU–sàn bị ảnh hưởng', `${s.affectedPairs}/${s.totalPairs}`, '<span class="muted">theo bộ lọc hiện tại</span>', 'warn')}
+    ${kpi('trending-down', 'LN giảm dự kiến/tháng', fmtM(-s.monthlyProfitChange), '<span class="muted">giữ nguyên giá & sản lượng</span>', 'bad')}
+    ${kpi('calendar-clock', 'Hiệu lực sớm nhất', s.earliestEffective ? fdate(s.earliestEffective).slice(0, 5) : '—', `<span class="muted">${s.earliestPlatform ? pname(s.earliestPlatform) : 'Không có thay đổi'}</span>`)}
+    ${kpi('x-circle', 'Chuyển sang lỗ', s.turnToLoss, '<span class="muted">cần xử lý ngay</span>', 'bad')}
+  </div>
+  <section class="card"><div class="card-h"><div class="title">${ic('table-2')}<h2>Bảng tác động chính sách tới từng SKU</h2></div>
+    <div class="row wrap">
+      <select class="input input-sm" aria-label="Lọc sàn" onchange="A.set('impactPlat',this.value)"><option value="ALL">Tất cả sàn</option>${PKEYS.map(p => `<option value="${p}" ${ui.impactPlat === p ? 'selected' : ''}>${pname(p)}</option>`).join('')}</select>
+      <select class="input input-sm" aria-label="Lọc ngành" onchange="A.set('impactInd',this.value)"><option value="ALL">Tất cả ngành</option>${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${ui.impactInd === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+      <select class="input input-sm" aria-label="Sắp xếp" onchange="A.set('impactSort',this.value)"><option value="delta">Sắp xếp: LN giảm nhiều nhất</option><option value="margin" ${ui.impactSort === 'margin' ? 'selected' : ''}>Sắp xếp: biên LN mới thấp nhất</option></select>
+    </div></div>
+    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn</th><th class="num">Giá hiện tại</th><th class="num">Biên LN hiện tại</th><th class="num">Biên LN mới (giá hiện tại)</th><th class="num">LN/đơn thay đổi</th><th class="num">Giá mới để giữ biên LN</th><th>Mức ảnh hưởng</th><th></th></tr>
+    ${rows.map(r => `<tr><td><div class="bold small">${esc(r.name)}</div><div class="xs muted">${esc(r.sku)}</div></td><td>${plat(r.platform)}</td><td class="num">${fmt(r.price)}</td><td class="num">${pct(r.current.margin)}</td><td class="num ${r.next.margin < 0 ? 'neg' : ''}">${pct(r.next.margin)}</td><td class="num ${r.delta < 0 ? 'neg' : ''}">${r.delta ? fmt(r.delta) : '0đ'}</td>
+      <td class="num">${r.delta ? (r.keepMarginPrice ? `<b>${fmt(r.keepMarginPrice)}</b> <span class="xs muted">(+${pct(r.keepMarginPrice / r.price - 1)})</span>` : '—') : '<span class="muted">Không cần</span>'}</td><td><span class="badge ${r.level}">${esc(r.levelLabel)}</span></td>
+      <td>${r.delta < 0 || r.next.profit < 0 ? `<button class="btn btn-soft btn-sm" onclick="A.simFor(${js(r.sku)},'${r.platform}')">Mô phỏng</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Không có dòng phù hợp bộ lọc</td></tr>'}
+    </table></div>
+    <p class="xs muted" style="margin-top:12px">${esc(im.formula)} Tính toán xác định trên máy chủ, không dùng mô hình ngôn ngữ.</p>
+  </section>`;
+};
+function viewCompare() {
+  const c = D.cmp, b = {}; c.platforms.forEach(x => { b[x.platform] = x; });
+  const line = (label, k, neg) => `<tr><td class="small">${label}</td>${PKEYS.map(p => `<td class="num">${neg ? '−' : ''}${fmt(b[p].breakdown[k])}</td>`).join('')}</tr>`;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('git-compare')}<h2>So sánh cùng SKU trên 3 sàn</h2></div>
+    <div class="row wrap"><select class="input input-sm" aria-label="Chọn SKU" onchange="A.set('cmpSku',this.value)">${SES.skus.map(x => `<option value="${esc(x.code)}" ${x.code === c.sku ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select>
+    <div class="tabs"><button class="${ui.cmpWhich === 'cur' ? 'on' : ''}" onclick="A.set('cmpWhich','cur')">Chính sách hiện tại</button><button class="${ui.cmpWhich === 'next' ? 'on' : ''}" onclick="A.set('cmpWhich','next')">Sau thay đổi</button></div></div></div>
+    <div class="grid g2" style="align-items:start">
+      <div class="table-wrap"><table class="t"><tr><th>Chỉ tiêu / đơn</th>${PKEYS.map(p => `<th class="num">${plat(p)}</th>`).join('')}</tr>
+        ${line('Doanh thu (giá bán)', 'price')}${line('Giá vốn', 'cost', 1)}${line('Phí nền tảng', 'platform', 1)}${line('Chi phí quảng cáo', 'ads', 1)}${line('Chi phí khuyến mãi', 'voucher', 1)}${line('Chi phí vận hành', 'ops', 1)}
+        <tr class="hl"><td class="bold">Lợi nhuận ròng/đơn</td>${PKEYS.map(p => `<td class="num bold ${b[p].breakdown.profit < 0 ? 'neg' : ''}">${fmt(b[p].breakdown.profit)}</td>`).join('')}</tr>
+        <tr><td class="small">Biên LN</td>${PKEYS.map(p => `<td class="num">${pct(b[p].margin)}</td>`).join('')}</tr>
+        <tr><td class="small">Sản lượng tháng</td>${PKEYS.map(p => `<td class="num">${fmtN(b[p].qty)}</td>`).join('')}</tr>
+        <tr class="hl"><td class="bold">LN tháng</td>${PKEYS.map(p => `<td class="num bold">${fmtM(b[p].monthlyProfit)}</td>`).join('')}</tr>
+      </table></div>
+      <div class="stack"><div class="chart-box"><canvas id="c-cmp"></canvas></div>
+        <div class="ai-box"><div class="ai-h">${ic('sparkles')} Nhận định</div><p class="small">${esc(c.insight)} Các con số dựa trên biểu phí và dữ liệu gian hàng hiện có.</p>
+        <div class="row wrap" style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="A.simFor(${js(c.sku)},'${c.best}')">Mô phỏng trên ${pname(c.best)}</button><a class="btn btn-ghost btn-sm" href="#/allocate">Xem phân bổ đa sàn</a></div></div>
+      </div>
+    </div></section>`;
+}
+AFTER.profit = () => {
+  if (ui.profitTab !== 'cmp' || !D.cmp) return;
+  const b = {}; D.cmp.platforms.forEach(x => { b[x.platform] = x.breakdown; });
+  const parts = [['Giá vốn', 'cost', '#c4b5fd'], ['Phí nền tảng', 'platform', '#7c3aed'], ['Quảng cáo', 'ads', '#f59e0b'], ['Khuyến mãi', 'voucher', '#fb7185'], ['Vận hành', 'ops', '#94a3b8'], ['Lợi nhuận', 'profit', '#10b981']];
+  mkChart('c-cmp', { type: 'bar', data: { labels: PKEYS.map(pname), datasets: parts.map(([l, k, c]) => ({ label: l, data: PKEYS.map(p => Math.round(b[p][k] / 1000)), backgroundColor: c })) }, options: Object.assign({}, baseOpts, { indexAxis: 'y', scales: { x: { stacked: true, grid: { color: '#f1f0f7' }, title: { display: true, text: 'nghìn đồng / đơn' } }, y: { stacked: true, grid: { display: false } } } }) });
+};
+
+// ---------- Simulate (B11) ----------
+LOAD.simulate = async () => {
+  const skus = await ensureSkus();
+  if (!skus.length) return;
+  if (!ui.simSku || !skus.some(s => s.code === ui.simSku)) ui.simSku = skus[0].code;
+  D.sim = await post('/api/analysis/simulate', { sku: ui.simSku, platform: ui.simPlat, elasticity: ui.elastic, whatIf: ui.wi });
+};
+VIEWS.simulate = () => {
+  if (!D.sim) return emptyData();
+  const r = D.sim.result, cx = D.sim.context, p = ui.simPlat, sc = r.scenarios;
+  const best = sc.find(x => x.key === r.bestKey);
+  const pick = ui.simPick ? sc.find(x => x.key === ui.simPick) : null;
+  const maxP = Math.max.apply(null, sc.map(x => Math.abs(x.profit)).concat([1]));
+  const card = x => `<div class="scn ${ui.simPick === x.key ? 'on' : ''}" onclick="A.pick(${x.key})" role="button" tabindex="0" onkeydown="if(event.key==='Enter')A.pick(${x.key})">
+      <div class="row between"><span class="badge ${x.key === 5 ? 'grey' : ''}">${x.key === 5 ? 'What-if' : 'Kịch bản ' + x.key}</span>${x === best ? `<span class="badge ok">${ic('award')} AI đề xuất</span>` : ''}</div>
+      <h3>${esc(x.name)}</h3><p class="small muted">${esc(x.description)}</p>
+      <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
+        <div><div class="xs muted">Giá bán</div><b>${fmt(x.price)}</b></div><div><div class="xs muted">Sản lượng dự báo</div><b>${fmtN(x.qty)}</b>${x.capped ? ' <span class="badge warn">giới hạn tồn kho</span>' : ''}</div>
+        <div><div class="xs muted">Doanh thu</div><b>${fmtM(x.revenue)}</b></div><div><div class="xs muted">LN/đơn</div><b class="${x.unit < 0 ? 'neg' : ''}">${fmt(x.unit)}</b></div>
+      </div>
+      <div><div class="xs muted">Lợi nhuận ròng/tháng</div><div class="big ${x.profit < 0 ? 'neg' : ''}">${fmtM(x.profit)}</div><div class="xs ${x.vsBase < 0 ? 'neg' : 'pos'}">${x.vsBase < 0 ? '▼' : '▲'} ${fmtM(Math.abs(x.vsBase))} so với hiện tại</div></div>
+      <div class="bar"><i style="width:${Math.max(0, x.profit) / maxP * 100}%;${x === best ? 'background:var(--ok)' : ''}"></i></div>
+    </div>`;
+  return `<section class="card"><div class="grid g4" style="align-items:end">
+    <div class="field"><label for="ssku">Sản phẩm</label><select class="input" id="ssku" onchange="ui.simPick=null;A.set('simSku',this.value)">${SES.skus.map(x => `<option value="${esc(x.code)}" ${x.code === ui.simSku ? 'selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('')}</select></div>
+    <div class="field"><label for="splat">Sàn</label><select class="input" id="splat" onchange="ui.simPick=null;A.set('simPlat',this.value)">${PKEYS.map(x => `<option value="${x}" ${x === p ? 'selected' : ''}>${pname(x)}</option>`).join('')}</select></div>
+    <div class="field"><label for="sel">Độ co giãn giá của cầu</label><input class="input" id="sel" type="number" step="0.1" min="-10" max="0" value="${ui.elastic}" onchange="A.setNum('elastic',this.value)"></div>
+    <div class="small"><div class="muted">Hiện tại: ${fmt(cx.price)} · ${fmtN(cx.qty)} đơn/tháng</div><div>LN hiện tại: <b>${fmtM(r.base)}</b>/tháng · tồn kho ${fmtN(cx.stock)}</div></div>
+  </div>
+  ${cx.hasChange ? `<div class="hint warn" style="margin-top:16px">${ic('alert-triangle')}<span>${pname(p)} thay đổi phí từ <b>${fdate(cx.effective)}</b>: tổng % phí ${pct(cx.feePctCurrent)} → <b>${pct(cx.feePctNext)}</b>${cx.fixedNext !== cx.fixedCurrent ? `, phí cố định ${fmt(cx.fixedCurrent)} → ${fmt(cx.fixedNext)}/đơn` : ''}.</span></div>` : `<div class="hint" style="margin-top:16px">${ic('info')}<span>${pname(p)} chưa có thay đổi chính sách – mô phỏng dùng biểu phí hiện tại.</span></div>`}
+  </section>
+  <div class="grid g3">${sc.slice(0, 4).map(card).join('')}</div>
+  <div class="grid g2" style="align-items:start">
+    <section class="card"><div class="card-h"><div class="title">${ic('sliders-horizontal')}<h2>What-if tùy chỉnh</h2></div><button class="btn btn-ghost btn-sm" onclick="A.resetWi()">Đặt lại</button></div>
+      <div class="stack">${[['price', 'Thay đổi giá bán', -20, 20, '%'], ['voucher', 'Thay đổi voucher', -100, 100, '%'], ['ads', 'Thay đổi ngân sách quảng cáo', -100, 100, '%'], ['fee', 'Phí sàn tăng thêm (giả định)', 0, 5, ' điểm %']].map(([k, l, mn, mx, u]) => `
+        <div class="field"><div class="row between"><label for="wi-${k}">${l}</label><b class="small">${ui.wi[k] > 0 ? '+' : ''}${ui.wi[k]}${u}</b></div><input id="wi-${k}" type="range" min="${mn}" max="${mx}" step="${k === 'fee' ? 0.5 : 5}" value="${ui.wi[k]}" onchange="A.wi('${k}',this.value)"></div>`).join('')}</div>
+    </section>
+    ${card(sc[4])}
+  </div>
+  <section class="card"><div class="card-h"><div class="title">${ic('bar-chart-big')}<h2>So sánh lợi nhuận các kịch bản</h2></div></div><div class="chart-box sm"><canvas id="c-sim"></canvas></div></section>
+  ${pick ? `<section class="ai-box"><div class="ai-h">${ic('route')} Bạn đã chọn: ${esc(pick.name)} – các bước tiếp theo</div>
+    <ul class="small">${pick.nextSteps.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <div class="row wrap" style="margin-top:14px"><button class="btn btn-primary" onclick="A.addRec()">${ic('plus')} Thêm vào đề xuất</button><a class="btn btn-ghost" href="#/allocate">Xem phân bổ đa sàn</a></div>
+    <p class="xs muted" style="margin-top:10px">AI chỉ hỗ trợ ra quyết định; bạn tự thực hiện thay đổi trên gian hàng.</p></section>`
+    : `<div class="hint">${ic('mouse-pointer-click')}<span>Chọn một kịch bản để xem các bước tiếp theo và đưa vào đề xuất.</span></div>`}`;
+};
+AFTER.simulate = () => {
+  if (!D.sim) return;
+  const r = D.sim.result;
+  mkChart('c-sim', { type: 'bar', data: { labels: r.scenarios.map(x => x.key === 5 ? 'What-if' : 'KB' + x.key + ': ' + x.name), datasets: [{ label: 'Lợi nhuận/tháng (tr)', data: r.scenarios.map(x => +(x.profit / 1e6).toFixed(2)), backgroundColor: r.scenarios.map(x => x.key === r.bestKey ? '#10b981' : x.key === ui.simPick ? '#6d28d9' : '#c4b5fd'), borderRadius: 8 }, { type: 'line', label: 'Hiện tại', data: r.scenarios.map(() => +(r.base / 1e6).toFixed(2)), borderColor: '#94a3b8', borderDash: [6, 4], pointRadius: 0 }] }, options: baseOpts });
+};
+
+// ---------- Allocate (B12) ----------
+LOAD.allocate = async () => { D.alloc = await api(`/api/analysis/allocate?adsBudget=${ui.adsBudget}&promoBudget=${ui.promoBudget}&capacity=${ui.capacity}`); };
+VIEWS.allocate = () => {
+  const a = D.alloc;
+  if (!a.skus.length) return emptyData();
+  return `<section class="card"><div class="card-h"><div class="title">${ic('settings-2')}<h2>Giới hạn & mục tiêu</h2></div><span class="badge">Mục tiêu: tối đa LN toàn gian hàng</span></div>
+    <div class="grid g3">
+      <div class="field"><label for="ab">Ngân sách quảng cáo/tháng</label><input class="input" id="ab" type="number" min="0" step="1000000" value="${ui.adsBudget}" onchange="A.setNum('adsBudget',this.value)"></div>
+      <div class="field"><label for="pb">Ngân sách khuyến mãi/tháng</label><input class="input" id="pb" type="number" min="0" step="1000000" value="${ui.promoBudget}" onchange="A.setNum('promoBudget',this.value)"></div>
+      <div class="field"><label for="cap">Năng lực xử lý đơn/ngày</label><input class="input" id="cap" type="number" min="1" step="10" value="${ui.capacity}" onchange="A.setNum('capacity',this.value)"></div>
+    </div>
+    <div class="hint ${a.overCapacity ? 'bad' : 'ok'}" style="margin-top:16px">${ic(a.overCapacity ? 'alert-octagon' : 'check-circle-2')}<span>${esc(a.capacityNote)}</span></div>
+  </section>
+  <div class="grid g3">${a.platforms.map(x => `<div class="card stack-sm"><div class="row between">${plat(x.platform)}<span class="badge">${pct(x.weight, 0)} trọng số</span></div>
+    <div class="k-val" style="font-size:22px;font-weight:700">${fmtM(x.expectedProfit)}<span class="small muted" style="font-weight:500"> LN dự kiến/tháng</span></div>
+    <div class="small row between"><span class="muted">Ngân sách QC</span><b>${fmtM(x.adsBudget)}</b></div>
+    <div class="small row between"><span class="muted">Ngân sách KM</span><b>${fmtM(x.promoBudget)}</b></div>
+    <div class="small row between"><span class="muted">Tồn kho phân bổ</span><b>${fmtN(x.stock)} sp</b></div></div>`).join('')}</div>
+  <section class="card"><div class="card-h"><div class="title">${ic('git-fork')}<h2>Đề xuất phân bổ theo SKU</h2></div><div class="row small">${PKEYS.map(plat).join('')}</div></div>
+    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn ưu tiên</th><th style="min-width:220px">Phân bổ tồn kho</th><th class="num">Shopee</th><th class="num">TikTok</th><th class="num">Lazada</th><th>Ghi chú</th></tr>
+    ${a.skus.map(r => `<tr><td><div class="bold small">${esc(r.name)}</div><div class="xs muted">${esc(r.sku)} · tồn ${fmtN(r.stock)}</div></td><td>${r.top ? plat(r.top) : '<span class="badge bad">Không sàn nào có lãi</span>'}</td>
+      <td><div class="stackbar">${PKEYS.map(p => `<i style="width:${r.share[p] * 100}%;background:${PLATFORMS[p].color}" title="${pname(p)} ${pct(r.share[p], 0)}"></i>`).join('')}</div></td>
+      ${PKEYS.map(p => `<td class="num">${fmtN(r.stockAllocation[p])}</td>`).join('')}
+      <td class="xs">${r.stopPush.map(p => `<span class="badge bad">Dừng đẩy ${p}</span>`).join(' ') || '<span class="muted">—</span>'}</td></tr>`).join('')}
+    </table></div>
+    <p class="xs muted" style="margin-top:12px">Phương pháp MVP: phân bổ theo trọng số (LN/đơn sau chính sách mới × sản lượng). Giai đoạn 2: bài toán tối ưu có ràng buộc tồn kho, ngân sách và năng lực vận hành.</p></section>`;
+};
+
+// ---------- Alerts (B8) ----------
+LOAD.alerts = async () => { D.alerts = await api('/api/alerts'); };
+VIEWS.alerts = () => {
+  const list = D.alerts.items;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('bell')}<h2>Thông báo (${list.length})</h2></div><button class="btn btn-ghost btn-sm" onclick="A.readAll()">${ic('check-check')} Đánh dấu đã đọc tất cả</button></div>
+  <div class="stack-sm">${list.map(n => { const pol = n.type === 'policy'; return `<div class="notif ${n.read ? '' : 'unread'}">
+    <span class="ico" style="background:${pol ? 'var(--warn-bg)' : 'var(--bad-bg)'};color:${pol ? 'var(--warn)' : 'var(--bad)'}">${ic(pol ? 'file-warning' : 'trending-down')}</span>
+    <div style="flex:1;min-width:0"><div class="row between wrap"><b class="small">${esc(n.title)}</b><span class="xs muted">${n.effective ? 'Hiệu lực ' + fdate(n.effective) : ''}</span></div><p class="small muted" style="margin-top:2px">${esc(n.body)}</p>
+      <div class="row wrap" style="margin-top:10px">${pol ? `<span class="badge warn">Yêu cầu cập nhật</span><button class="btn btn-primary btn-sm" onclick="A.openNotif(${js(n.id)})">Xem tác động SKU</button>` : `<span class="badge bad">Rủi ro lợi nhuận</span><button class="btn btn-primary btn-sm" onclick="A.openNotif(${js(n.id)},${js(n.sku)},'${n.platform}')">Mô phỏng phương án</button>`}${n.read ? '' : '<span class="badge">Mới</span>'}</div></div></div>`; }).join('') || '<div class="empty">Không có thông báo</div>'}</div></section>`;
+};
+
+// ---------- Report (B13, B14) ----------
+LOAD.report = async () => {
+  if (ui.reportTab === 'track') D.track = await api('/api/report/tracking');
+  else D.rep = await api('/api/report/recommendations');
+};
+VIEWS.report = () => {
+  const tabs = `<div class="tabs"><button class="${ui.reportTab === 'recs' ? 'on' : ''}" onclick="A.set('reportTab','recs')">Báo cáo & đề xuất</button><button class="${ui.reportTab === 'track' ? 'on' : ''}" onclick="A.set('reportTab','track')">Theo dõi hiệu quả</button></div>`;
+  if (ui.reportTab === 'track') {
+    const t = D.track, done = t.points.filter(x => x.actual != null).length;
+    return `${tabs}<div class="grid g4">
+      ${kpi('target', 'Độ chính xác dự báo', pct(t.accuracy), `<span class="muted">1 − MAPE, ${done} tuần</span>`, 'ok')}
+      ${kpi('piggy-bank', `LN thực tế (${done} tuần)`, (+t.actualTotal.toFixed(1)).toLocaleString('vi-VN') + ' tr', `<span class="muted">Dự báo ${(+t.forecastTotal.toFixed(1)).toLocaleString('vi-VN')} tr</span>`)}
+      ${kpi('check-circle-2', 'Đề xuất đã áp dụng', t.appliedRecommendations, '<span class="muted">đang được theo dõi</span>')}
+      ${kpi('calendar', 'Số tuần theo dõi', t.points.length, `<span class="muted">${t.points.length - done} tuần chờ số thực tế</span>`)}
+    </div>
+    <section class="card"><div class="card-h"><div class="title">${ic('activity')}<h2>Lợi nhuận thực tế vs dự báo</h2></div><span class="small muted">${esc(t.unit)}</span></div><div class="chart-box"><canvas id="c-track"></canvas></div></section>
+    <section class="card"><div class="card-h"><div class="title">${ic('table-2')}<h2>Nhập kết quả thực tế</h2></div></div><div class="table-wrap"><table class="t"><tr><th>Tuần</th><th class="num">LN dự báo (tr)</th><th class="num">LN thực tế (tr)</th><th class="num">Chênh lệch</th><th>Đánh giá</th></tr>
+      ${t.points.map(x => { const d = x.actual == null ? null : x.actual - x.forecast; return `<tr><td class="bold small">${esc(x.label)}</td><td class="num">${x.forecast}</td>
+        <td class="num"><input class="input input-sm" style="width:100px;text-align:right" type="number" step="0.1" value="${x.actual == null ? '' : x.actual}" aria-label="LN thực tế ${esc(x.label)}" onchange="A.setActual(${x.week},${x.forecast},this.value)"></td>
+        <td class="num ${d == null ? '' : d < 0 ? 'neg' : 'pos'}">${d == null ? '—' : (d > 0 ? '+' : '') + d.toFixed(1) + ' tr'}</td>
+        <td>${d == null ? '<span class="badge grey">Chờ số liệu</span>' : Math.abs(d / x.forecast) < 0.05 ? '<span class="badge ok">Đúng dự báo</span>' : d > 0 ? '<span class="badge ok">Vượt dự báo</span>' : '<span class="badge warn">Cần xem lại</span>'}</td></tr>`; }).join('')}
+    </table></div>
+    <div class="row wrap" style="margin-top:12px"><input class="input input-sm" id="new-fc" type="number" step="0.1" placeholder="LN dự báo tuần mới (tr)" style="width:220px"><button class="btn btn-soft btn-sm" onclick="A.addWeek()">${ic('plus')} Thêm tuần</button></div>
+    <p class="xs muted" style="margin-top:12px">Dữ liệu thực tế mới được dùng để đánh giá độ chính xác và cải thiện dự báo các lần sau.</p></section>`;
+  }
+  const r = D.rep, s = r.summary;
+  const recRow = it => { const x = it.recommendation, st = it.decision; return `<div class="notif"><span class="ico" style="background:var(--p-100);color:var(--p)">${ic('lightbulb')}</span>
+    <div style="flex:1;min-width:0"><div class="row between wrap"><b class="small">${esc(x.name)} · ${plat(x.platform)}</b><span class="badge ok">+${fmtM(x.gain)}/tháng</span></div>
+    <p class="small" style="margin-top:4px"><b>${esc(x.scenario)}:</b> ${esc(x.text)}</p>
+    <div class="row wrap" style="margin-top:10px">${st ? `<span class="badge ${st === 'ok' ? 'ok' : 'grey'}">${st === 'ok' ? 'Đã chấp nhận' : 'Đã từ chối'}</span><button class="btn btn-ghost btn-sm" onclick="A.undoRec(${js(x.id)})">Hoàn tác</button>`
+    : `<button class="btn btn-ok btn-sm" onclick="A.rec(${js(x.id)},'ok')">${ic('check')} Chấp nhận</button><button class="btn btn-danger btn-sm" onclick="A.rec(${js(x.id)},'no')">${ic('x')} Từ chối</button><button class="btn btn-ghost btn-sm" onclick="A.simFor(${js(x.sku)},'${x.platform}')">${ic('pencil')} Điều chỉnh</button>`}</div></div></div>`; };
+  return `${tabs}
+  <div class="grid g4">
+    ${kpi('file-warning', 'Chính sách thay đổi', s.upcomingPolicies, '<span class="muted">sắp hiệu lực</span>', 'warn')}
+    ${kpi('trending-down', 'LN giảm nếu không làm gì', fmtM(s.profitDropIfNoAction), '<span class="muted">mỗi tháng</span>', 'bad')}
+    ${kpi('trending-up', 'LN phục hồi nhờ đề xuất', fmtM(s.recoveredByRecommendations), `<span class="muted">top ${r.items.length} SKU ảnh hưởng nhất</span>`, 'ok')}
+    ${kpi('clipboard-check', 'Đã xử lý', `${r.handled}/${r.items.length}`, '<span class="muted">đề xuất AI</span>')}
+  </div>
+  <section class="ai-box"><div class="ai-h">${ic('sparkles')} Tóm tắt báo cáo</div><ul class="small">${s.lines.map(l => `<li>${esc(l)}</li>`).join('')}<li>Xem thêm <a href="#/allocate">phân bổ đa sàn</a>.</li></ul></section>
+  <section class="card"><div class="card-h"><div class="title">${ic('list-todo')}<h2>Đề xuất của AI</h2></div><span class="small muted">Bạn là người quyết định cuối cùng</span></div><div class="stack-sm">${r.items.map(recRow).join('') || '<div class="empty">Không có SKU bị ảnh hưởng – chưa cần đề xuất.</div>'}</div></section>
+  ${r.custom.length ? `<section class="card"><div class="card-h"><div class="title">${ic('user-check')}<h2>Đề xuất bạn đã chọn từ mô phỏng</h2></div></div><div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn</th><th>Kịch bản</th><th class="num">Giá</th><th class="num">LN/tháng</th><th class="num">So với hiện tại</th><th></th></tr>
+    ${r.custom.map(x => `<tr><td class="bold small">${esc(x.skuCode)}</td><td>${plat(x.platform)}</td><td class="small">${esc(x.scenario)}</td><td class="num">${fmt(x.price)}</td><td class="num">${fmtM(x.profit)}</td><td class="num ${x.vsBase < 0 ? 'neg' : 'pos'}">${fmtM(x.vsBase)}</td><td><button class="icon-btn" aria-label="Xóa" onclick="A.delCustom(${x.id})">${ic('trash-2')}</button></td></tr>`).join('')}</table></div></section>` : ''}`;
+};
+AFTER.report = () => {
+  if (ui.reportTab !== 'track') return;
+  const t = D.track;
+  mkChart('c-track', { type: 'line', data: { labels: t.points.map(x => x.label), datasets: [{ label: 'Dự báo', data: t.points.map(x => x.forecast), borderColor: '#c4b5fd', borderDash: [6, 4], tension: .3 }, { label: 'Thực tế', data: t.points.map(x => x.actual), borderColor: '#6d28d9', backgroundColor: 'rgba(109,40,217,.08)', fill: true, tension: .3 }] }, options: Object.assign({}, baseOpts, { scales: { x: { grid: { display: false } }, y: { grid: { color: '#f1f0f7' } } } }) });
+};
+
+// ---------- Assistant ----------
+LOAD.assistant = async () => { D.chat = await api('/api/assistant/messages'); };
+VIEWS.assistant = () => {
+  const c = D.chat;
+  const msgs = [{ fromUser: false, text: `Xin chào ${(SES.me.name || '').split(' ').pop()}! Mình là trợ lý AI của Platform-Shock. Hỏi mình về chính sách, chi phí, lợi nhuận hoặc đề xuất nhé.` }].concat(c.messages);
+  if (ui.asking) msgs.push({ fromUser: true, text: ui.asking }, { fromUser: false, text: '…' });
+  return `<section class="card chat"><div class="msgs" id="msgs">${msgs.map(m => `<div class="msg ${m.fromUser ? 'me' : 'ai'}">${esc(m.text)}</div>`).join('')}</div>
+    <div class="chips" style="margin-top:12px">${c.suggestions.map(x => `<button onclick="A.ask(${js(x)})">${esc(x)}</button>`).join('')}</div>
+    <form class="composer" onsubmit="event.preventDefault();A.ask()"><input class="input" id="q" placeholder="Nhập câu hỏi…" autocomplete="off" aria-label="Câu hỏi" maxlength="1000"><button class="btn btn-primary" aria-label="Gửi">${ic('send')}</button>${c.messages.length ? `<button type="button" class="btn btn-ghost" onclick="A.clearChat()" aria-label="Xóa hội thoại">${ic('rotate-ccw')}</button>` : ''}</form></section>`;
+};
+AFTER.assistant = () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; const q = $('#q'); if (q) q.focus(); };
+
+// ---------- History ----------
+LOAD.history = async () => { D.hist = await api(ui.histTab === 'act' ? '/api/activity' : '/api/policies/history'); };
+VIEWS.history = () => {
+  const tabs = `<div class="tabs"><button class="${ui.histTab === 'policy' ? 'on' : ''}" onclick="A.set('histTab','policy')">Lịch sử chính sách</button><button class="${ui.histTab === 'act' ? 'on' : ''}" onclick="A.set('histTab','act')">Hoạt động tài khoản</button></div>`;
+  if (ui.histTab === 'act') return `${tabs}<section class="card">${D.hist.length ? `<div class="timeline">${D.hist.map(a => `<div class="tl"><span class="dot">${ic('circle-dot')}</span><div><div class="small bold">${esc(a.text)}</div><div class="xs muted">${new Date(a.createdAt).toLocaleString('vi-VN')}</div></div></div>`).join('')}</div>` : '<div class="empty">Chưa có hoạt động</div>'}</section>`;
+  return `${tabs}<section class="card"><div class="timeline">${D.hist.map(d => { const st = POL_ST[d.status] || POL_ST.active, col = PLATFORMS[d.platform] ? PLATFORMS[d.platform].color : '#6d28d9'; return `<div class="tl"><span class="dot" style="background:${col}1a;color:${col}">${ic('file-text')}</span>
+    <div style="flex:1"><div class="row wrap"><b class="small">${esc(d.title)}</b>${plat(d.platform)}<span class="badge ${st[0]}">${st[1]}</span></div>
+    <div class="small muted">${esc(d.group)} · ${esc(d.change)} · hiệu lực ${fdate(d.effective)}</div></div></div>`; }).join('')}</div></section>`;
 };
 
 route();

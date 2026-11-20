@@ -14,9 +14,11 @@ public static class AuthEndpoints
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/auth").WithTags("Auth");
+        // Endpoint nhận mật khẩu/token: giới hạn tần suất theo IP để chống dò mật khẩu
+        var cred = g.MapGroup("").RequireRateLimiting("auth");
 
         // Đăng ký: tạo doanh nghiệp + tài khoản, trả token. Chưa onboard → frontend chuyển sang thiết lập.
-        g.MapPost("/register", async (RegisterRequest req, AccountService accounts, TokenService tokens) =>
+        cred.MapPost("/register", async (RegisterRequest req, AccountService accounts, TokenService tokens) =>
         {
             if (await accounts.FindByEmailAsync(req.Email) is not null)
                 return Results.Problem("Email đã được đăng ký.", statusCode: StatusCodes.Status409Conflict);
@@ -24,7 +26,7 @@ public static class AuthEndpoints
             return Results.Ok(new { token = tokens.Issue(user), onboarded = false });
         });
 
-        g.MapPost("/login", async (LoginRequest req, AccountService accounts, TokenService tokens, AppDbContext db) =>
+        cred.MapPost("/login", async (LoginRequest req, AccountService accounts, TokenService tokens, AppDbContext db) =>
         {
             var user = await accounts.FindByEmailAsync(req.Email);
             if (user is null || !AccountService.CheckPassword(user, req.Password))
@@ -36,7 +38,7 @@ public static class AuthEndpoints
         });
 
         // Đăng nhập Google: frontend gửi ID token từ Google Identity Services.
-        g.MapPost("/google", async (GoogleLoginRequest req, GoogleTokenVerifier google, AccountService accounts, TokenService tokens, AppDbContext db, CancellationToken ct) =>
+        cred.MapPost("/google", async (GoogleLoginRequest req, GoogleTokenVerifier google, AccountService accounts, TokenService tokens, AppDbContext db, CancellationToken ct) =>
         {
             if (!google.Enabled)
                 return Results.Problem("Đăng nhập Google chưa được cấu hình (Auth__GoogleClientId).", statusCode: StatusCodes.Status501NotImplemented);
@@ -54,7 +56,7 @@ public static class AuthEndpoints
         });
 
         // Vào chế độ demo (dữ liệu mẫu, đã onboard sẵn)
-        g.MapPost("/demo", async (AccountService accounts, TokenService tokens, AppDbContext db) =>
+        cred.MapPost("/demo", async (AccountService accounts, TokenService tokens, AppDbContext db) =>
         {
             await accounts.EnsureDemoUserAsync();
             var user = (await accounts.FindByEmailAsync(SeedData.DemoEmail))!;

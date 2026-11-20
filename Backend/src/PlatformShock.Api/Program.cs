@@ -124,7 +124,7 @@ app.MapOpenApi();
 app.MapHealthChecks("/health");
 app.MapGet("/api", () => new { name = "PLATFORM-SHOCK AI API", version = "1.0", docs = "/openapi/v1.json" }).WithTags("Info");
 
-app.MapGroup("").RequireRateLimiting("auth").MapAuthEndpoints();
+app.MapAuthEndpoints();
 app.MapCompanyEndpoints();
 app.MapDataEndpoints();
 app.MapSkuEndpoints();
