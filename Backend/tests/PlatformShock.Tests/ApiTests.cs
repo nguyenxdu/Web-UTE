@@ -8,15 +8,20 @@ using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace PlatformShock.Tests;
 
-/// <summary>Chạy API thật trong bộ nhớ với DB SQLite tạm (mỗi lớp test một file DB).</summary>
+/// <summary>
+/// Chạy API thật trong bộ nhớ trên PostgreSQL thật: mỗi lớp test dùng một database tạm riêng, xóa khi xong.
+/// Máy chủ Postgres lấy từ biến môi trường PSAI_TEST_PG (mặc định localhost, postgres/postgres).
+/// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
-    readonly string _db = Path.Combine(Path.GetTempPath(), $"psai-test-{Guid.NewGuid():N}.db");
+    static readonly string Server = Environment.GetEnvironmentVariable("PSAI_TEST_PG")
+                                    ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres";
+    readonly string _dbName = $"psai_test_{Guid.NewGuid():N}";
 
-    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)
+    protected override void ConfigureWebHost(IWebHostBuilder b)
     {
         b.UseEnvironment("Testing");
-        b.UseSetting("ConnectionStrings:Default", $"Data Source={_db}");
+        b.UseSetting("ConnectionStrings:Default", $"{Server};Database={_dbName}");
         b.UseSetting("Auth:JwtKey", "test-key-0123456789-0123456789-0123456789");
         b.UseSetting("RateLimit:AuthPerMinute", "1000");
         b.UseSetting("Frontend:Path", "../../..");
@@ -25,8 +30,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try { File.Delete(_db); } catch (IOException) { /* file có thể còn bị khóa trên Windows */ }
+        Npgsql.NpgsqlConnection.ClearAllPools();
+        using var conn = new Npgsql.NpgsqlConnection($"{Server};Database=postgres");
+        conn.Open();
+        using var cmd = new Npgsql.NpgsqlCommand($"DROP DATABASE IF EXISTS \"{_dbName}\" WITH (FORCE)", conn);
+        cmd.ExecuteNonQuery();
     }
 }
 

@@ -25,8 +25,8 @@ var cfg = builder.Configuration;
 // ---------- Cấu hình xác thực ----------
 builder.Services.Configure<AuthOptions>(cfg.GetSection("Auth"));
 var auth = cfg.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions();
-if (auth.JwtKey.Length < 32)
-    throw new InvalidOperationException("Auth:JwtKey phải dài tối thiểu 32 ký tự (đặt biến môi trường Auth__JwtKey).");
+auth.JwtKey = AuthOptions.ResolveJwtKey(auth, builder.Environment.ContentRootPath); // cấu hình hoặc tự sinh
+builder.Services.PostConfigure<AuthOptions>(o => o.JwtKey = auth.JwtKey);
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
@@ -41,11 +41,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 builder.Services.AddAuthorization();
 
-// ---------- Database (SQLite) ----------
-var conn = cfg.GetConnectionString("Default") ?? "Data Source=data/platformshock.db";
-var dbFile = Regex.Match(conn, @"Data Source=([^;]+)").Groups[1].Value;
-if (Path.GetDirectoryName(dbFile) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
-builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlite(conn));
+// ---------- Database (PostgreSQL) ----------
+var conn = cfg.GetConnectionString("Default")
+           ?? throw new InvalidOperationException("Thiếu ConnectionStrings:Default (chuỗi kết nối PostgreSQL).");
+builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(conn));
 
 // ---------- Dịch vụ nghiệp vụ ----------
 builder.Services.AddSingleton(TimeProvider.System);
@@ -81,7 +80,16 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    db.Database.EnsureCreated();
+    // Postgres có thể chưa sẵn sàng ngay khi container khởi động → thử lại tối đa ~60 giây
+    for (var attempt = 1; ; attempt++)
+    {
+        try { await db.Database.EnsureCreatedAsync(); break; }
+        catch (Exception ex) when (attempt < 30 && ex is Npgsql.NpgsqlException or System.Net.Sockets.SocketException)
+        {
+            app.Logger.LogWarning("Chưa kết nối được PostgreSQL (lần {Attempt}): {Message}", attempt, ex.Message);
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+    }
     if (scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>().Value.SeedDemoUser)
         await scope.ServiceProvider.GetRequiredService<AccountService>().EnsureDemoUserAsync();
 }

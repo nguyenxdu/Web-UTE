@@ -1,0 +1,47 @@
+# =====================================================================
+# PLATFORM-SHOCK AI – chạy toàn bộ hệ thống bằng 1 lệnh:
+#     docker compose up -d --build
+# Mở trình duyệt: http://localhost:8080
+# Không cần cấu hình gì thêm: JWT key tự sinh và lưu trong volume.
+# Tùy chọn (file .env hoặc biến môi trường): PORT, POSTGRES_PASSWORD, GOOGLE_CLIENT_ID, JWT_KEY
+# =====================================================================
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: platform-shock-db
+    environment:
+      POSTGRES_DB: platformshock
+      POSTGRES_USER: platformshock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-platformshock}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platformshock -d platformshock"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    # Không mở cổng 5432 ra ngoài: chỉ API truy cập DB qua mạng nội bộ của compose
+
+  api:
+    build:
+      context: .
+      dockerfile: Backend/Dockerfile
+    image: platform-shock-ai:latest
+    container_name: platform-shock-ai
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      ConnectionStrings__Default: Host=db;Port=5432;Database=platformshock;Username=platformshock;Password=${POSTGRES_PASSWORD:-platformshock}
+      Auth__JwtKey: ${JWT_KEY:-}
+      Auth__GoogleClientId: ${GOOGLE_CLIENT_ID:-}
+    volumes:
+      - appdata:/app/data          # chứa jwt.key tự sinh
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  appdata:

@@ -11,4 +11,22 @@ public sealed class AuthOptions
     public string? GoogleClientId { get; set; }
     /// <summary>Tạo sẵn tài khoản demo (demo@platformshock.ai / demo123) với dữ liệu mẫu.</summary>
     public bool SeedDemoUser { get; set; } = true;
+    /// <summary>File lưu khóa JWT tự sinh khi không cấu hình JwtKey (nên nằm trong volume để giữ phiên đăng nhập khi restart).</summary>
+    public string KeyFile { get; set; } = "data/jwt.key";
+
+    /// <summary>
+    /// Khóa JWT: dùng giá trị cấu hình nếu có; nếu không thì đọc/tạo khóa ngẫu nhiên 256-bit trong KeyFile.
+    /// Nhờ vậy chạy là được ngay, không cần tự đặt bí mật, và khóa không nằm trong mã nguồn.
+    /// </summary>
+    public static string ResolveJwtKey(AuthOptions o, string contentRoot)
+    {
+        if (!string.IsNullOrWhiteSpace(o.JwtKey))
+            return o.JwtKey.Length >= 32 ? o.JwtKey : throw new InvalidOperationException("Auth:JwtKey phải dài tối thiểu 32 ký tự.");
+        var path = Path.GetFullPath(Path.Combine(contentRoot, o.KeyFile));
+        if (File.Exists(path)) return File.ReadAllText(path).Trim();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var key = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        File.WriteAllText(path, key);
+        return key;
+    }
 }

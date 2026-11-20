@@ -1,6 +1,8 @@
 # =====================================================================
 # PLATFORM-SHOCK AI – image chạy backend + phục vụ frontend tĩnh.
-# Build context = thư mục gốc repo (để copy được frontend):
+# Thường chạy qua docker-compose.yml ở gốc repo (kèm PostgreSQL):
+#   docker compose up -d --build
+# Build riêng (context = gốc repo):
 #   docker build -f Backend/Dockerfile -t platform-shock-ai .
 # =====================================================================
 
@@ -21,9 +23,10 @@ COPY --from=build /app/publish .
 COPY index.html flow.html app.js data.js styles.css /app/frontend/
 RUN mkdir -p /app/data && chown -R $APP_UID /app/data
 
+# ConnectionStrings__Default được truyền từ docker-compose (trỏ tới service "db")
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \
-    ConnectionStrings__Default="Data Source=/app/data/platformshock.db" \
+    Auth__KeyFile=/app/data/jwt.key \
     Frontend__Path=/app/frontend
 
 # Chạy bằng user không phải root (có sẵn trong image .NET)

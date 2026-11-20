@@ -10,3 +10,5 @@ obj/
 TestResults/
 # Secrets
 .env
+# Khóa JWT tự sinh, dữ liệu local
+data/

@@ -63,7 +63,11 @@ public static class AuthEndpoints
             return Results.Ok(new { token = tokens.Issue(user), onboarded = true });
         });
 
-        g.MapGet("/me", async (ClaimsPrincipal principal, AppDbContext db) =>
+        // Cấu hình công khai cho frontend (bật nút Google nếu đã có Client ID)
+        g.MapGet("/config", (Microsoft.Extensions.Options.IOptions<AuthOptions> o) =>
+            Results.Ok(new { googleClientId = string.IsNullOrWhiteSpace(o.Value.GoogleClientId) ? null : o.Value.GoogleClientId }));
+
+        g.MapGet("/me",async (ClaimsPrincipal principal, AppDbContext db) =>
         {
             var u = await db.Users.AsNoTracking().Include(x => x.Company).FirstOrDefaultAsync(x => x.Id == principal.UserId());
             return u is null ? Results.Unauthorized() : Results.Ok(new
