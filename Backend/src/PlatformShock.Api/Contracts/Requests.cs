@@ -1,0 +1,92 @@
+using System.ComponentModel.DataAnnotations;
+using PlatformShock.Api.Services.Analysis;
+
+namespace PlatformShock.Api.Contracts;
+
+// =====================================================================
+// Request body của API. Validation bằng DataAnnotations (kiểm tra tự động
+// bởi Minimal API validation – trả 400 ValidationProblem nếu sai).
+// =====================================================================
+
+// ---- Auth (M1) ----
+public sealed record RegisterRequest(
+    [property: Required, EmailAddress] string Email,
+    [property: Required, MinLength(6, ErrorMessage = "Mật khẩu tối thiểu 6 ký tự")] string Password,
+    [property: Required(ErrorMessage = "Vui lòng nhập tên doanh nghiệp"), MaxLength(200)] string CompanyName,
+    [property: MaxLength(100)] string? Name = null);
+
+public sealed record LoginRequest([property: Required, EmailAddress] string Email, [property: Required] string Password);
+
+public sealed record GoogleLoginRequest([property: Required] string IdToken, [property: MaxLength(200)] string? CompanyName = null);
+
+// ---- Doanh nghiệp & onboarding (M2) ----
+public sealed record CompanyUpdate(
+    [property: Required, MaxLength(200)] string Name,
+    [property: Required, RegularExpression("^[A-Za-z0-9]{1,6}$", ErrorMessage = "Mã công ty gồm 1–6 ký tự chữ/số")] string Code,
+    [property: MaxLength(100)] string? Scale = null,
+    [property: MaxLength(20)] string? TaxCode = null);
+
+public sealed record IndustryRequest(
+    [property: Required, MaxLength(100)] string Name,
+    Dictionary<string, int>? ShopCounts = null,
+    [property: RegularExpression("^[A-Za-z0-9]{2,6}$", ErrorMessage = "Mã ngành gồm 2–6 ký tự chữ/số")] string? Code = null);
+
+public sealed record OnboardingUpdate(bool? Connected = null, bool? Onboarded = null);
+
+// ---- SKU (M3) ----
+public sealed record SkuRequest(
+    [property: Required, MaxLength(50)] string Code,
+    [property: Required, MaxLength(200)] string Name,
+    [property: Required] string Industry,
+    [property: Range(1, 1e12, ErrorMessage = "Giá bán phải > 0")] double Price,
+    [property: Range(0, 1e12)] double Cost,
+    [property: Range(0, 1e12)] double Pack = 0,
+    [property: Range(0, 1e12)] double Ship = 0,
+    [property: Range(0, 1e12)] double Ads = 0,
+    [property: Range(0, 1e12)] double Voucher = 0,
+    [property: Range(0, int.MaxValue)] int Stock = 0,
+    [property: Range(0, int.MaxValue)] int Inbound = 0,
+    [property: Range(0, 1)] double ReturnRate = 0,
+    [property: Range(0, 1)] double CancelRate = 0,
+    Dictionary<string, int>? Sold = null);
+
+// ---- Chính sách (B6–B8) ----
+public sealed record PolicyExtractRequest([property: Required, MinLength(10), MaxLength(50_000)] string Text);
+
+/// <summary>Thay đổi phí đã được người dùng xác nhận → đưa vào biểu phí "Next" của sàn.</summary>
+public sealed record PolicyCreateRequest(
+    [property: Required] string Platform,
+    [property: Required] string FeeType,
+    [property: Range(0, 1e9)] double NewValue,
+    DateOnly? Effective,
+    string? Industry = null,
+    [property: Range(0, 1e9)] double? OldValue = null,
+    [property: MaxLength(300)] string? Title = null,
+    [property: MaxLength(50_000)] string? SourceText = null);
+
+public sealed record PlatformTermsUpdate(
+    [property: MaxLength(500)] string? Shipping = null,
+    [property: MaxLength(500)] string? Returns = null,
+    [property: MaxLength(500)] string? Promo = null,
+    [property: MaxLength(500)] string? AdsInfo = null);
+
+// ---- Mô phỏng / đề xuất (B11–B13) ----
+public sealed record SimulateRequest(
+    [property: Required] string Sku,
+    [property: Required] string Platform,
+    [property: Range(-10, 0, ErrorMessage = "Độ co giãn phải trong [-10, 0]")] double? Elasticity = null,
+    WhatIf? WhatIf = null);
+
+public sealed record CustomRecommendationRequest(
+    [property: Required] string Sku,
+    [property: Required] string Platform,
+    [property: Range(1, 5)] int ScenarioKey,
+    [property: Range(-10, 0)] double? Elasticity = null,
+    WhatIf? WhatIf = null);
+
+public sealed record DecisionRequest([property: Required, RegularExpression("^(ok|no)$", ErrorMessage = "Status là 'ok' hoặc 'no'")] string Status);
+
+// ---- Theo dõi & trợ lý (B14) ----
+public sealed record TrackingUpdate([property: Range(-1e9, 1e9)] double? Actual, [property: Range(-1e9, 1e9)] double? Forecast = null);
+
+public sealed record AskRequest([property: Required, MaxLength(1000)] string Question);
