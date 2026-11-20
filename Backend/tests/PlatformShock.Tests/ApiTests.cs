@@ -1,0 +1,375 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace PlatformShock.Tests;
+
+/// <summary>Chạy API thật trong bộ nhớ với DB SQLite tạm (mỗi lớp test một file DB).</summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>
+{
+    readonly string _db = Path.Combine(Path.GetTempPath(), $"psai-test-{Guid.NewGuid():N}.db");
+
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)
+    {
+        b.UseEnvironment("Testing");
+        b.UseSetting("ConnectionStrings:Default", $"Data Source={_db}");
+        b.UseSetting("Auth:JwtKey", "test-key-0123456789-0123456789-0123456789");
+        b.UseSetting("RateLimit:AuthPerMinute", "1000");
+        b.UseSetting("Frontend:Path", "../../..");
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { File.Delete(_db); } catch (IOException) { /* file có thể còn bị khóa trên Windows */ }
+    }
+}
+
+/// <summary>
+/// Kiểm thử end-to-end theo đúng flow website (Giai đoạn 1 → 5).
+/// </summary>
+public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
+{
+    static async Task<JsonElement> Json(HttpResponseMessage r)
+    {
+        var body = await r.Content.ReadAsStringAsync();
+        Assert.True(r.IsSuccessStatusCode, $"{(int)r.StatusCode} {r.RequestMessage?.RequestUri}: {body}");
+        return body.Length == 0 ? default : JsonDocument.Parse(body).RootElement;
+    }
+
+    async Task<HttpClient> Register(string? email = null, string company = "Công ty TNHH Gấu Bông XYZ")
+    {
+        var c = f.CreateClient();
+        var r = await c.PostAsJsonAsync("/api/auth/register", new { email = email ?? $"u{Guid.NewGuid():N}@shop.vn", password = "secret12", companyName = company });
+        var token = (await Json(r)).GetProperty("token").GetString();
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return c;
+    }
+
+    async Task<HttpClient> Demo()
+    {
+        var c = f.CreateClient();
+        var token = (await Json(await c.PostAsync("/api/auth/demo", null))).GetProperty("token").GetString();
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return c;
+    }
+
+    // ---------------- Giai đoạn 1: tài khoản ----------------
+
+    [Fact]
+    public async Task Auth_RegisterLoginAndErrors()
+    {
+        var c = f.CreateClient();
+        var email = $"a{Guid.NewGuid():N}@shop.vn";
+        await Json(await c.PostAsJsonAsync("/api/auth/register", new { email, password = "secret12", companyName = "ABC" }));
+
+        var dup = await c.PostAsJsonAsync("/api/auth/register", new { email, password = "secret12", companyName = "ABC" });
+        Assert.Equal(HttpStatusCode.Conflict, dup.StatusCode);
+
+        var bad = await c.PostAsJsonAsync("/api/auth/login", new { email, password = "wrongpass" });
+        Assert.Equal(HttpStatusCode.Unauthorized, bad.StatusCode);
+
+        var ok = await Json(await c.PostAsJsonAsync("/api/auth/login", new { email = email.ToUpperInvariant(), password = "secret12" }));
+        Assert.False(ok.GetProperty("onboarded").GetBoolean());
+
+        // Validation: email sai, mật khẩu ngắn, thiếu tên doanh nghiệp
+        var invalid = await c.PostAsJsonAsync("/api/auth/register", new { email = "abc", password = "123", companyName = "" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        // Google chưa cấu hình → 501
+        var g = await c.PostAsJsonAsync("/api/auth/google", new { idToken = "x" });
+        Assert.Equal(HttpStatusCode.NotImplemented, g.StatusCode);
+    }
+
+    [Fact]
+    public async Task Protected_RequiresToken()
+    {
+        var c = f.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/api/analysis/dashboard")).StatusCode);
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid.token.value");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c.GetAsync("/api/skus")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Onboarding_FullFlow_WithStepValidation()
+    {
+        var c = await Register();
+        var me = await Json(await c.GetAsync("/api/auth/me"));
+        // Mã công ty gợi ý từ tên: bỏ "Công ty TNHH" và từ có dấu → "XYZ"
+        Assert.Equal("XYZ", me.GetProperty("company").GetProperty("code").GetString());
+
+        // Chưa kết nối + chưa có dữ liệu → không cho hoàn tất
+        var early = await c.PutAsJsonAsync("/api/company/onboarding", new { onboarded = true });
+        Assert.Equal(HttpStatusCode.BadRequest, early.StatusCode);
+        Assert.Contains("kết nối gian hàng", await early.Content.ReadAsStringAsync());
+
+        // Bước 2: thông tin doanh nghiệp + ngành
+        await Json(await c.PutAsJsonAsync("/api/company", new { name = "Gấu Bông XYZ", code = "xyz", taxCode = "0312345678" }));
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/company", new { name = "X", code = "QUÁ-DÀI-1234" })).StatusCode);
+        var ind = await Json(await c.PostAsJsonAsync("/api/company/industries", new { name = "Đồ chơi", shopCounts = new { SHO = 2, TTK = 1 } }));
+        Assert.Equal("NGC", ind.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/company/industries", new { name = "X", shopCounts = new { SHO = 99 } })).StatusCode);
+
+        var shops = await Json(await c.GetAsync("/api/company/shops"));
+        Assert.Contains(shops.EnumerateArray(), s => s.GetProperty("code").GetString() == "XYZ-NGC-SHO-002");
+
+        await Json(await c.DeleteAsync("/api/company/industries/NGC"));
+
+        // Bước 3–4: kết nối + dữ liệu mẫu → hoàn tất
+        await Json(await c.PutAsJsonAsync("/api/company/onboarding", new { connected = true }));
+        var sample = await Json(await c.PostAsync("/api/data/sample", null));
+        Assert.Equal(10, sample.GetProperty("skus").GetInt32());
+        var done = await Json(await c.PutAsJsonAsync("/api/company/onboarding", new { onboarded = true }));
+        Assert.True(done.GetProperty("onboarded").GetBoolean());
+    }
+
+    // ---------------- Giai đoạn 2: dữ liệu ----------------
+
+    [Fact]
+    public async Task Data_UploadCsv_TemplateRoundTrip_AndSkuCrud()
+    {
+        var c = await Register();
+        var csv = "platform,shop_code,sku,ten_san_pham,gia_ban,gia_von,chi_phi_quang_cao,so_luong_ban\n" +
+                  "Shopee,ABC-NGA-SHO-001,NGA-T1,Áo test,150000,70000,10000,100\n" +
+                  "Lazada,ABC-NGA-LAZ-001,NGA-T1,Áo test,150000,70000,10000,40\n" +
+                  "Shopee,,NGB-T2,Thiếu vốn,90000,,5000,10\n";
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "shop.csv" } };
+
+        // dryRun: chỉ xem trước
+        var preview = await Json(await c.PostAsync("/api/data/upload?dryRun=true", form));
+        Assert.False(preview.GetProperty("saved").GetBoolean());
+        Assert.Empty((await Json(await c.GetAsync("/api/skus"))).EnumerateArray());
+
+        using var form2 = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "shop.csv" } };
+        var up = await Json(await c.PostAsync("/api/data/upload", form2));
+        Assert.Equal(1, up.GetProperty("skus").GetInt32());
+        Assert.Single(up.GetProperty("warnings").EnumerateArray());
+
+        var sku = await Json(await c.GetAsync("/api/skus/NGA-T1"));
+        Assert.Equal(100, sku.GetProperty("sold").GetProperty("SHO").GetInt32());
+        Assert.Equal(40, sku.GetProperty("sold").GetProperty("LAZ").GetInt32());
+
+        // File thiếu cột bắt buộc → 422
+        using var bad = new MultipartFormDataContent { { new ByteArrayContent("sku,gia_ban\nA,1\n"u8.ToArray()), "file", "x.csv" } };
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await c.PostAsync("/api/data/upload", bad)).StatusCode);
+        using var pdf = new MultipartFormDataContent { { new ByteArrayContent([1, 2, 3]), "file", "x.pdf" } };
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync("/api/data/upload", pdf)).StatusCode);
+
+        // Template xuất ra phải import lại được
+        var template = await c.GetByteArrayAsync("/api/data/template");
+        using var form3 = new MultipartFormDataContent { { new ByteArrayContent(template), "file", "tpl.csv" } };
+        Assert.Equal(1, (await Json(await c.PostAsync("/api/data/upload?dryRun=true", form3))).GetProperty("skus").GetInt32());
+
+        // CRUD
+        var body = new { code = "NGB-NEW", name = "Mới", industry = "NGB", price = 100000, cost = 50000, sold = new { TTK = 5 } };
+        Assert.Equal(HttpStatusCode.Created, (await c.PostAsJsonAsync("/api/skus", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await c.PostAsJsonAsync("/api/skus", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/skus", body with { code = "Z", price = 0 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/skus", body with { code = "Z2", industry = "NOPE" })).StatusCode);
+        await Json(await c.PutAsJsonAsync("/api/skus/NGB-NEW", body with { price = 120000 }));
+        Assert.Equal(120000, (await Json(await c.GetAsync("/api/skus/NGB-NEW"))).GetProperty("price").GetDouble());
+        var filtered = await Json(await c.GetAsync("/api/skus?industry=NGB&q=mới"));
+        Assert.Single(filtered.EnumerateArray());
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync("/api/skus/NGB-NEW")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/skus/NGB-NEW")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Tenants_AreIsolated()
+    {
+        var a = await Register();
+        var b = await Register();
+        await Json(await a.PostAsync("/api/data/sample", null));
+        Assert.Equal(10, (await Json(await a.GetAsync("/api/skus"))).GetArrayLength());
+        Assert.Equal(0, (await Json(await b.GetAsync("/api/skus"))).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await b.GetAsync("/api/skus/NGB-SRM-01")).StatusCode);
+    }
+
+    // ---------------- Giai đoạn 2–4: phân tích ----------------
+
+    [Fact]
+    public async Task Analysis_DashboardImpactCompareSimulateAllocate()
+    {
+        var c = await Demo();
+        var dash = await Json(await c.GetAsync("/api/analysis/dashboard"));
+        var kpi = dash.GetProperty("kpi");
+        Assert.True(kpi.GetProperty("profitDrop").GetDouble() > 0);
+        Assert.Equal(10, kpi.GetProperty("totalSkus").GetInt32());
+        Assert.Equal(6, dash.GetProperty("history").GetProperty("months").GetArrayLength());
+        Assert.True(dash.GetProperty("simulatedData").GetBoolean());
+
+        var impact = await Json(await c.GetAsync("/api/analysis/impact?platform=SHO&sort=margin"));
+        var rows = impact.GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal(10, rows.Count);
+        Assert.All(rows, r => Assert.Equal("SHO", r.GetProperty("platform").GetString()));
+        var srm = rows.Single(r => r.GetProperty("sku").GetString() == "NGB-SRM-01");
+        Assert.Equal(-9000, srm.GetProperty("delta").GetDouble(), 3);  // khớp frontend
+        Assert.Equal("2026-12-01", impact.GetProperty("summary").GetProperty("earliestEffective").GetString());
+
+        var cmp = await Json(await c.GetAsync("/api/analysis/compare/NGB-SRM-01?which=cur"));
+        Assert.Equal(3, cmp.GetProperty("platforms").GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/analysis/compare/NOPE")).StatusCode);
+
+        var sim = await Json(await c.PostAsJsonAsync("/api/analysis/simulate",
+            new { sku = "NGB-SRM-01", platform = "SHO", elasticity = -1.3, whatIf = new { price = 5, voucher = -50, ads = 0, fee = 0 } }));
+        Assert.Equal(5, sim.GetProperty("result").GetProperty("scenarios").GetArrayLength());
+        Assert.True(sim.GetProperty("context").GetProperty("hasChange").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/analysis/simulate", new { sku = "NGB-SRM-01", platform = "XXX" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/analysis/simulate", new { sku = "NGB-SRM-01", platform = "SHO", elasticity = 3 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/analysis/simulate", new { sku = "NGB-SRM-01", platform = "SHO", whatIf = new { price = 90 } })).StatusCode);
+
+        var alloc = await Json(await c.GetAsync("/api/analysis/allocate?adsBudget=60000000&promoBudget=30000000&capacity=100"));
+        Assert.True(alloc.GetProperty("overCapacity").GetBoolean());
+        var weights = alloc.GetProperty("platforms").EnumerateArray().Sum(p => p.GetProperty("weight").GetDouble());
+        Assert.Equal(1, weights, 6);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/analysis/allocate?capacity=0")).StatusCode);
+    }
+
+    // ---------------- Giai đoạn 3: chính sách ----------------
+
+    [Fact]
+    public async Task Policy_CompareExtractApplyActivate()
+    {
+        var c = await Register();
+        await Json(await c.PostAsync("/api/data/sample", null));
+
+        var cmp = await Json(await c.GetAsync("/api/policies/compare?platforms=SHO,TTK,LAZ&industry=NGB&price=200000&groups=" +
+                                              Uri.EscapeDataString("Phí cố định/hoa hồng|Phí thanh toán|Vận chuyển")));
+        Assert.Equal("TTK", cmp.GetProperty("cheapest").GetString());
+        Assert.Equal(4, cmp.GetProperty("rows").GetArrayLength()); // 3 nhóm + ngày hiệu lực
+
+        var lib = await Json(await c.GetAsync("/api/policies/docs?status=upcoming"));
+        Assert.Equal(3, lib.GetArrayLength());
+
+        // AI trích xuất (chưa áp dụng)
+        var ex = await Json(await c.PostAsJsonAsync("/api/policies/extract",
+            new { text = "Lazada thông báo tăng phí cố định ngành Thời trang từ 9% lên 11%, áp dụng từ ngày 01/02/2027." }));
+        var x = ex.GetProperty("extraction");
+        Assert.Equal("LAZ", x.GetProperty("platform").GetString());
+        Assert.Equal("NGA", x.GetProperty("industry").GetString());
+
+        var before = await Json(await c.GetAsync("/api/analysis/impact?platform=LAZ"));
+        Assert.Equal(0, before.GetProperty("summary").GetProperty("affectedPairs").GetInt32());
+
+        // Người dùng xác nhận → áp dụng vào biểu phí Next
+        var created = await c.PostAsJsonAsync("/api/policies", ex.GetProperty("confirmRequest"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var after = await Json(await c.GetAsync("/api/analysis/impact?platform=LAZ&industry=NGA"));
+        Assert.Equal(5, after.GetProperty("summary").GetProperty("affectedPairs").GetInt32());
+
+        var alerts = await Json(await c.GetAsync("/api/alerts"));
+        Assert.Contains(alerts.GetProperty("items").EnumerateArray(), a => a.GetProperty("id").GetString() == "P-LAZ-2702");
+
+        // Thiếu ngày hiệu lực / giá trị sai → 400
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/policies", new { platform = "LAZ", feeType = "payment", newValue = 0.05 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/policies", new { platform = "LAZ", feeType = "payment", newValue = 5, effective = "2027-01-01" })).StatusCode);
+
+        // Kích hoạt: Next → Current, văn bản upcoming → active, bản cũ cùng nhóm → expired
+        await Json(await c.PostAsync("/api/policies/SHO/activate", null));
+        var pols = await Json(await c.GetAsync("/api/policies"));
+        var sho = pols.EnumerateArray().Single(p => p.GetProperty("platform").GetString() == "SHO");
+        Assert.False(sho.GetProperty("hasChange").GetBoolean());
+        Assert.Equal(0.13, sho.GetProperty("current").GetProperty("commission").GetProperty("NGB").GetDouble(), 6);
+        var hist = (await Json(await c.GetAsync("/api/policies/history"))).EnumerateArray().ToList();
+        Assert.Equal("expired", hist.Single(d => d.GetProperty("code").GetString() == "P-SHO-2607").GetProperty("status").GetString());
+        Assert.Equal("active", hist.Single(d => d.GetProperty("code").GetString() == "P-SHO-2611").GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync("/api/policies/SHO/activate", null)).StatusCode);
+
+        // Điều khoản văn bản
+        var terms = await Json(await c.PutAsJsonAsync("/api/policies/TTK/terms", new { returns = "Trả hàng 10 ngày" }));
+        Assert.Equal("Trả hàng 10 ngày", terms.GetProperty("returns").GetString());
+    }
+
+    [Fact]
+    public async Task Policy_ExtractFromUploadedDocx()
+    {
+        var c = await Register();
+        var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+        using (var w = new StreamWriter(zip.CreateEntry("word/document.xml").Open()))
+            w.Write("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>" +
+                    "TikTok Shop điều chỉnh phí xử lý giao dịch từ 5% lên 6%, hiệu lực 01/03/2027.</w:t></w:r></w:p></w:body></w:document>");
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(ms.ToArray()), "file", "tb.docx" } };
+        var r = await Json(await c.PostAsync("/api/policies/extract-file", form));
+        var x = r.GetProperty("extraction").GetProperty("extraction");
+        Assert.Equal("TTK", x.GetProperty("platform").GetString());
+        Assert.Equal("payment", x.GetProperty("feeType").GetString());
+        Assert.Equal(0.06, x.GetProperty("newValue").GetDouble(), 6);
+    }
+
+    // ---------------- Giai đoạn 5: cảnh báo, đề xuất, theo dõi, trợ lý ----------------
+
+    [Fact]
+    public async Task Alerts_Recommendations_Tracking_Assistant_Activity()
+    {
+        var c = await Register();
+        await Json(await c.PostAsync("/api/data/sample", null));
+
+        // Cảnh báo
+        var alerts = await Json(await c.GetAsync("/api/alerts"));
+        var n = alerts.GetProperty("unread").GetInt32();
+        Assert.True(n > 3);
+        var first = alerts.GetProperty("items")[0].GetProperty("id").GetString();
+        Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsync($"/api/alerts/{first}/read", null)).StatusCode);
+        Assert.Equal(n - 1, (await Json(await c.GetAsync("/api/alerts/unread-count"))).GetProperty("unread").GetInt32());
+        Assert.Equal(HttpStatusCode.NotFound, (await c.PostAsync("/api/alerts/NOPE/read", null)).StatusCode);
+        await c.PostAsync("/api/alerts/read-all", null);
+        Assert.Equal(0, (await Json(await c.GetAsync("/api/alerts/unread-count"))).GetProperty("unread").GetInt32());
+
+        // Đề xuất AI + quyết định
+        var rep = await Json(await c.GetAsync("/api/report/recommendations"));
+        var items = rep.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(5, items.Count);
+        var id = items[0].GetProperty("recommendation").GetProperty("id").GetString();
+        await Json(await c.PutAsJsonAsync($"/api/report/recommendations/{id}/decision", new { status = "ok" }));
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync($"/api/report/recommendations/{id}/decision", new { status = "maybe" })).StatusCode);
+        rep = await Json(await c.GetAsync("/api/report/recommendations"));
+        Assert.Equal(1, rep.GetProperty("handled").GetInt32());
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/report/recommendations/{id}/decision")).StatusCode);
+
+        // Đề xuất tự chọn từ mô phỏng
+        var custom = await Json(await c.PostAsJsonAsync("/api/report/custom", new { sku = "NGB-SER-02", platform = "TTK", scenarioKey = 2 }));
+        Assert.Equal("Tăng giá bù phí", custom.GetProperty("scenario").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/report/custom/{custom.GetProperty("id").GetInt32()}")).StatusCode);
+
+        // Theo dõi hiệu quả: 5 tuần có thực tế → độ chính xác = 1 − MAPE
+        var tr = await Json(await c.GetAsync("/api/report/tracking"));
+        Assert.InRange(tr.GetProperty("accuracy").GetDouble(), 0.9, 1);
+        await Json(await c.PutAsJsonAsync("/api/report/tracking/6", new { actual = 71 }));
+        var points = (await Json(await c.GetAsync("/api/report/tracking"))).GetProperty("points").EnumerateArray();
+        Assert.Equal(6, points.Count(p => p.GetProperty("actual").ValueKind == JsonValueKind.Number));
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/report/tracking/9", new { actual = 1 })).StatusCode);
+
+        // Trợ lý AI + lịch sử chat
+        var ans = await Json(await c.PostAsJsonAsync("/api/assistant/ask", new { question = "SKU nào sẽ bị lỗ?" }));
+        Assert.False(string.IsNullOrWhiteSpace(ans.GetProperty("answer").GetString()));
+        Assert.Equal(2, (await Json(await c.GetAsync("/api/assistant/messages"))).GetProperty("messages").GetArrayLength());
+        await c.DeleteAsync("/api/assistant/messages");
+        Assert.Equal(0, (await Json(await c.GetAsync("/api/assistant/messages"))).GetProperty("messages").GetArrayLength());
+
+        // Lịch sử hoạt động ghi lại các thao tác
+        var act = (await Json(await c.GetAsync("/api/activity"))).EnumerateArray().Select(a => a.GetProperty("text").GetString()).ToList();
+        Assert.Contains("Dùng dữ liệu mẫu", act);
+        Assert.Contains(act, a => a!.StartsWith("Chấp nhận đề xuất"));
+    }
+
+    // ---------------- Hạ tầng ----------------
+
+    [Fact]
+    public async Task Infra_HealthOpenApiAndStaticFrontend()
+    {
+        var c = f.CreateClient();
+        Assert.Equal("Healthy", await c.GetStringAsync("/health"));
+        Assert.Contains("/api/analysis/simulate", await c.GetStringAsync("/openapi/v1.json"));
+        Assert.Contains("Platform-Shock AI", await c.GetStringAsync("/"));
+        Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/app.js")).StatusCode);
+        // Không lộ file ngoài frontend (tài liệu, mã nguồn, cấu hình)
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/.gitignore")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/Backend/src/PlatformShock.Api/appsettings.json")).StatusCode);
+    }
+}

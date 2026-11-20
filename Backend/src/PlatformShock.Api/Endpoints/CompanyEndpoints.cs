@@ -138,7 +138,7 @@ public static class CompanyEndpoints
     static IResult? ValidateShops(Dictionary<string, int>? shops)
     {
         if (shops is null) return null;
-        foreach (var (p, n) in shops)
+        foreach (var (p, n) in Platforms.UpperKeys(shops)!)
         {
             if (!Platforms.IsValid(p)) return Results.Problem($"Sàn không hợp lệ: {p} (SHO/TTK/LAZ).", statusCode: StatusCodes.Status400BadRequest);
             if (n < 0 || n > MaxShopsPerPlatform) return Results.Problem($"Số shop mỗi sàn từ 0 đến {MaxShopsPerPlatform}.", statusCode: StatusCodes.Status400BadRequest);
@@ -147,5 +147,5 @@ public static class CompanyEndpoints
     }
 
     static Dictionary<string, int> NormalizeShops(Dictionary<string, int>? s) =>
-        Platforms.All.ToDictionary(p => p, p => s?.GetValueOrDefault(p) ?? 0);
+        Platforms.All.ToDictionary(p => p, p => Platforms.UpperKeys(s)?.GetValueOrDefault(p) ?? 0);
 }

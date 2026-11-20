@@ -81,7 +81,7 @@ public static class SkuEndpoints
     {
         if (!await db.Industries.AnyAsync(i => i.CompanyId == companyId && i.Code == req.Industry))
             return Results.Problem($"Ngành {req.Industry} chưa được khai báo.", statusCode: StatusCodes.Status400BadRequest);
-        if (req.Sold is not null && req.Sold.Any(kv => !Platforms.IsValid(kv.Key) || kv.Value < 0))
+        if (req.Sold is not null && Platforms.UpperKeys(req.Sold)!.Any(kv => !Platforms.IsValid(kv.Key) || kv.Value < 0))
             return Results.Problem("Sold chỉ nhận khóa SHO/TTK/LAZ với giá trị ≥ 0.", statusCode: StatusCodes.Status400BadRequest);
         return null;
     }
@@ -91,6 +91,6 @@ public static class SkuEndpoints
         s.Code = r.Code.Trim(); s.Name = r.Name.Trim(); s.Industry = r.Industry;
         s.Price = r.Price; s.Cost = r.Cost; s.Pack = r.Pack; s.Ship = r.Ship; s.Ads = r.Ads; s.Voucher = r.Voucher;
         s.Stock = r.Stock; s.Inbound = r.Inbound; s.ReturnRate = r.ReturnRate; s.CancelRate = r.CancelRate;
-        s.Sold = Platforms.All.ToDictionary(p => p, p => r.Sold?.GetValueOrDefault(p) ?? 0);
+        s.Sold = Platforms.All.ToDictionary(p => p, p => Platforms.UpperKeys(r.Sold)?.GetValueOrDefault(p) ?? 0);
     }
 }

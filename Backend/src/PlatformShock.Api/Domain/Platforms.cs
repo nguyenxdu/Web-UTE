@@ -33,6 +33,10 @@ public static class Platforms
 
     public static bool IsValid(string? p) => p is not null && Names.ContainsKey(p);
 
+    /// <summary>Chuẩn hóa khóa sàn của dictionary từ client ("sho" → "SHO"), cộng dồn nếu trùng.</summary>
+    public static Dictionary<string, int>? UpperKeys(Dictionary<string, int>? d) =>
+        d?.GroupBy(kv => kv.Key.Trim().ToUpperInvariant()).ToDictionary(g => g.Key, g => g.Sum(kv => kv.Value));
+
     /// <summary>
     /// Chuẩn hóa tên sàn từ file của người bán ("Shopee", "tiktok shop", "LAZ"...) về mã chuẩn.
     /// Trả về null nếu không nhận diện được.
