@@ -1,0 +1,22 @@
+# Chạy: cd Backend && cp .env.example .env (sửa JWT_KEY) && docker compose up -d --build
+# Mở: http://localhost:8080  (frontend)  ·  http://localhost:8080/api  (API)
+services:
+  api:
+    build:
+      context: ..                 # gốc repo (chứa frontend)
+      dockerfile: Backend/Dockerfile
+    image: platform-shock-ai:latest
+    container_name: platform-shock-ai
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      Auth__JwtKey: ${JWT_KEY:?Đặt JWT_KEY (>= 32 ký tự) trong file .env}
+      Auth__GoogleClientId: ${GOOGLE_CLIENT_ID:-}
+      Auth__SeedDemoUser: ${SEED_DEMO_USER:-true}
+      Cors__Origins__0: ${CORS_ORIGIN:-http://localhost:8080}
+    volumes:
+      - psai-data:/app/data       # SQLite giữ lại khi container bị xóa
+    restart: unless-stopped
+
+volumes:
+  psai-data:

@@ -1,0 +1,9 @@
+.git
+**/bin
+**/obj
+**/data
+**/*.db
+**/TestResults
+**/.env
+*.docx
+Backend/tests
