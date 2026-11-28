@@ -8,8 +8,13 @@ Nền tảng AI giúp nhà bán hàng Shopee / TikTok Shop / Lazada **biết tr�
 
 ## Chạy nhanh
 
-**Cách 1 – Docker (khuyên dùng, không cần cài gì khác):**
+**Cách 1 – Docker (khuyên dùng, chỉ cần cài Docker Desktop):**
+1. Cài [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows: bật WSL 2 / Virtualization theo hướng dẫn cài, có thể phải khởi động lại máy).
+2. **Mở Docker Desktop** và chờ đến khi báo "Engine running" (nếu không sẽ gặp lỗi `cannot find ... dockerDesktopLinuxEngine`).
+3. Lấy code về rồi chạy ở thư mục gốc repo:
 ```bash
+git clone <url-repo> platform-shock-ai
+cd platform-shock-ai
 docker compose up -d --build
 ```
 Mở http://localhost:8080. Không cần cấu hình thêm: database PostgreSQL, API và giao diện chạy cùng lúc; khóa JWT tự sinh.

@@ -164,7 +164,7 @@ Cấu hình ứng dụng (biến môi trường kiểu `Section__Key`):
 - Database: **PostgreSQL** (EF Core Npgsql). Frontend đã **nối hoàn toàn với API**, bỏ dữ liệu giả trong `data.js`.
 - 42/42 test API (trên Postgres thật) + 2/2 test giao diện trên Edge đều pass. `start.ps1` (nhánh .NET) đã chạy thử và test UI pass trên bản đó.
 - Lỗi đã phát hiện nhờ test UI và đã sửa: rate-limit áp nhầm cho `/api/auth/me` (gây 429 khi dùng bình thường), crash khi chưa tải được phiên, tab đăng ký còn giữ sau khi đăng xuất, thiếu favicon.
-- Docker Desktop đã cài nhưng trên máy phát triển **cần khởi động lại máy** (và bật Virtualization trong BIOS nếu chưa) thì engine mới chạy; `docker compose config` đã kiểm tra hợp lệ, image chưa được build thực tế trên máy này.
+- `docker compose up -d --build` đã build và chạy thực tế (api + postgres 17), seed dữ liệu mẫu tự động. Docker Desktop phải được mở trước khi chạy lệnh.
 
 **Hướng mở rộng:**
 1. Trợ lý AI & trích xuất chính sách đang dùng luật/regex (offline). Thay bằng LLM + RAG trên thư viện chính sách, giữ nguyên contract `PolicyExtraction`.
