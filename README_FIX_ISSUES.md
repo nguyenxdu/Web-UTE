@@ -9,8 +9,8 @@ Ký hiệu: `[x]` đã xong và có test · `[ ]` chưa làm.
 ---
 
 ## 0. Hạ tầng
-- [ ] **INF-1** Tùy chọn SQLite cho dev/test (mặc định PostgreSQL), test API tự fallback khi không có Postgres.
-- [ ] **INF-2** Kiểm tra phiên bản schema khi khởi động (EnsureCreated không tự thêm bảng mới vào DB cũ) – báo lỗi rõ ràng hoặc tự tạo lại DB nếu bật `Database__ResetOnSchemaChange=true`.
+- [x] **INF-1** Tùy chọn SQLite cho dev/test (mặc định PostgreSQL), test API tự fallback khi không có Postgres.
+- [x] **INF-2** Kiểm tra phiên bản schema khi khởi động (EnsureCreated không tự thêm bảng mới vào DB cũ) – báo lỗi rõ ràng hoặc tự tạo lại DB nếu bật `Database__ResetOnSchemaChange=true`.
 
 ## 1. NỘI DUNG 1 – Đăng nhập & thiết lập (onboarding)
 Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ liệu gian hàng → Hoàn tất** (4 bước).

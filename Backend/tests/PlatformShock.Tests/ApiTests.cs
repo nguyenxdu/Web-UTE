@@ -14,14 +14,37 @@ namespace PlatformShock.Tests;
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
-    static readonly string Server = Environment.GetEnvironmentVariable("PSAI_TEST_PG")
-                                    ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres";
+    static readonly string PgServer = Environment.GetEnvironmentVariable("PSAI_TEST_PG")
+                                      ?? "Host=localhost;Port=5432;Username=postgres;Password=postgres";
     readonly string _dbName = $"psai_test_{Guid.NewGuid():N}";
+    string SqlitePath => Path.Combine(Path.GetTempPath(), _dbName + ".db");
+
+    /// <summary>
+    /// Có Postgres → test trên Postgres thật. Không kết nối được (hoặc PSAI_TEST_DB=sqlite) → SQLite file tạm,
+    /// để máy không cài Postgres vẫn chạy được toàn bộ test API.
+    /// </summary>
+    public static readonly bool UsePostgres = Environment.GetEnvironmentVariable("PSAI_TEST_DB") != "sqlite" && CanConnect();
+
+    static bool CanConnect()
+    {
+        try
+        {
+            using var conn = new Npgsql.NpgsqlConnection($"{PgServer};Database=postgres;Timeout=3");
+            conn.Open();
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder b)
     {
         b.UseEnvironment("Testing");
-        b.UseSetting("ConnectionStrings:Default", $"{Server};Database={_dbName}");
+        if (UsePostgres) b.UseSetting("ConnectionStrings:Default", $"{PgServer};Database={_dbName}");
+        else
+        {
+            b.UseSetting("Database:Provider", "sqlite");
+            b.UseSetting("ConnectionStrings:Default", $"Data Source={SqlitePath};Pooling=False");
+        }
         b.UseSetting("Auth:JwtKey", "test-key-0123456789-0123456789-0123456789");
         b.UseSetting("RateLimit:AuthPerMinute", "1000");
         b.UseSetting("Frontend:Path", "../../..");
@@ -30,8 +53,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
+        if (!UsePostgres)
+        {
+            try { File.Delete(SqlitePath); } catch (IOException) { /* file còn bị giữ – để OS dọn thư mục tạm */ }
+            return;
+        }
         Npgsql.NpgsqlConnection.ClearAllPools();
-        using var conn = new Npgsql.NpgsqlConnection($"{Server};Database=postgres");
+        using var conn = new Npgsql.NpgsqlConnection($"{PgServer};Database=postgres");
         conn.Open();
         using var cmd = new Npgsql.NpgsqlCommand($"DROP DATABASE IF EXISTS \"{_dbName}\" WITH (FORCE)", conn);
         cmd.ExecuteNonQuery();

@@ -41,10 +41,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 builder.Services.AddAuthorization();
 
-// ---------- Database (PostgreSQL) ----------
+// ---------- Database (PostgreSQL; Database:Provider=sqlite cho dev/test) ----------
 var conn = cfg.GetConnectionString("Default")
-           ?? throw new InvalidOperationException("Thiếu ConnectionStrings:Default (chuỗi kết nối PostgreSQL).");
-builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(conn));
+           ?? throw new InvalidOperationException("Thiếu ConnectionStrings:Default (chuỗi kết nối database).");
+builder.Services.AddDbContext<AppDbContext>(o => o.UseConfiguredProvider(cfg, conn));
 
 // ---------- Dịch vụ nghiệp vụ ----------
 builder.Services.AddSingleton(TimeProvider.System);
@@ -76,20 +76,10 @@ builder.Services.AddRateLimiter(o =>
 var app = builder.Build();
 
 // ---------- Khởi tạo DB + tài khoản demo ----------
-// ponytail: EnsureCreated cho MVP; chuyển sang EF Migrations khi schema cần nâng cấp mà giữ dữ liệu.
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    // Postgres có thể chưa sẵn sàng ngay khi container khởi động → thử lại tối đa ~60 giây
-    for (var attempt = 1; ; attempt++)
-    {
-        try { await db.Database.EnsureCreatedAsync(); break; }
-        catch (Exception ex) when (attempt < 30 && ex is Npgsql.NpgsqlException or System.Net.Sockets.SocketException)
-        {
-            app.Logger.LogWarning("Chưa kết nối được PostgreSQL (lần {Attempt}): {Message}", attempt, ex.Message);
-            await Task.Delay(TimeSpan.FromSeconds(2));
-        }
-    }
+    await DbStartup.InitializeAsync(db, cfg, app.Logger);
     if (scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>().Value.SeedDemoUser)
         await scope.ServiceProvider.GetRequiredService<AccountService>().EnsureDemoUserAsync();
 }
