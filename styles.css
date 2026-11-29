@@ -192,6 +192,18 @@ table.t{width:100%;border-collapse:collapse;font-size:14px;background:#fff}
 .ms-pop input[type=checkbox]{accent-color:var(--p)}
 .addrow{width:100%;margin-top:12px;border:2px dashed var(--p-200);background:var(--p-50);color:var(--p-700);border-radius:12px;padding:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
 .addrow:hover{border-color:var(--p);background:var(--p-100)}
+.pcard.sm{padding:10px 12px}
+.drop.sm{padding:20px 16px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.drop.sm svg{width:28px;height:28px}
+.icon-btn:disabled{opacity:.35;cursor:not-allowed;background:none}
+label.icon-btn{cursor:pointer}
+.input:disabled,select.input:disabled{background:#f8f7fc;color:var(--ink-2);cursor:not-allowed}
+
+/* Modal */
+.modal-scrim{position:fixed;inset:0;background:rgba(30,27,75,.35);z-index:50;display:grid;place-items:center;padding:16px;overflow:auto}
+.modal{background:#fff;border-radius:20px;box-shadow:var(--sh-2);width:min(680px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+.modal-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:20px 24px 12px;border-bottom:1px solid var(--line)}
+.modal-b{padding:20px 24px 24px;overflow:auto}
 
 /* Auth */
 .auth{min-height:100vh;display:grid;grid-template-columns:1.1fr 1fr}

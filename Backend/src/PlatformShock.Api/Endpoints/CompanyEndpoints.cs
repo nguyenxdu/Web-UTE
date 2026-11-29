@@ -26,6 +26,13 @@ public static class CompanyEndpoints
         g.MapPut("/", async (CompanyUpdate req, ClaimsPrincipal u, AppDbContext db) =>
         {
             var c = await LoadAsync(db, u.CompanyId());
+            // Sau onboarding, thông tin doanh nghiệp bị khóa: phải nhập lại mật khẩu mới được sửa
+            if (c.Onboarded)
+            {
+                var user = await db.Users.FirstAsync(x => x.Id == u.UserId());
+                if (user.PasswordHash is not null && !AccountService.CheckPassword(user, req.Password ?? ""))
+                    return Results.Problem("Vui lòng nhập lại đúng mật khẩu để chỉnh sửa thông tin doanh nghiệp.", statusCode: StatusCodes.Status403Forbidden);
+            }
             if (req.BusinessType is not null && !BusinessTypes.All.Contains(req.BusinessType))
                 return Results.Problem("Loại hình kinh doanh không hợp lệ.", statusCode: 400);
             if (c.Onboarded && string.IsNullOrWhiteSpace(req.BusinessType) && string.IsNullOrWhiteSpace(c.BusinessType))

@@ -26,6 +26,7 @@ public class UiFlowTests : IAsyncLifetime
         _page.Console += (_, m) => { if (m.Type == "error") _jsErrors.Add($"console: {m.Text} @ {m.Location}"); };
         _page.RequestFailed += (_, r) => _jsErrors.Add("requestfailed: " + r.Url);
         _page.Response += (_, r) => { if (r.Status >= 400) _jsErrors.Add($"http {r.Status}: {r.Request.Method} {r.Url}"); };
+        _page.Dialog += async (_, d) => await d.AcceptAsync(); // đồng ý mọi hộp confirm()
         _page.SetDefaultTimeout(15000);
     }
 
@@ -126,7 +127,40 @@ public class UiFlowTests : IAsyncLifetime
         Assert.Equal(3, await _page.Locator("canvas").CountAsync());
 
         // ---- Doanh nghiệp & SKU ----
-        await Visit("business", "Danh sách gian hàng (");
+        // Quản lý doanh nghiệp: thông tin bị khóa → nhập lại mật khẩu → sửa → lưu → khóa lại
+        await Visit("business", "Danh sách gian hàng (3)");
+        Assert.True(await _page.Locator("#co-name").IsDisabledAsync());
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Chỉnh sửa thông tin" }).ClickAsync();
+        await _page.FillAsync("#re-pwd", "sai-mat-khau");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Xác thực" }).ClickAsync();
+        await Toast("Mật khẩu không đúng");
+        await _page.FillAsync("#re-pwd", "secret12");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Xác thực" }).ClickAsync();
+        await Toast("Đã xác thực");
+        Assert.False(await _page.Locator("#co-name").IsDisabledAsync());
+        await _page.FillAsync("#co-rep", "Người Đại Diện Mới");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Lưu thông tin" }).ClickAsync();
+        await Toast("Đã lưu thông tin doanh nghiệp");
+        Assert.True(await _page.Locator("#co-name").IsDisabledAsync());
+        Assert.Equal("Người Đại Diện Mới", await _page.InputValueAsync("#co-rep"));
+
+        // Thêm shop mới kèm file dữ liệu → xem dữ liệu → xóa file
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Thêm shop mới" }).ClickAsync();
+        await _page.GetByLabel("Sàn Lazada").CheckAsync();
+        await _page.FillAsync("#m-name", "TUI LazMall");
+        await _page.Locator(".modal .ms summary").ClickAsync();
+        await _page.Locator(".modal .ms").GetByLabel("Thời trang", new() { Exact = true }).CheckAsync();
+        var lazCsv = "sku,ten_san_pham,gia_ban,gia_von,so_luong_ban\nNGA-BIZ-01,Áo LazMall,199000,90000,12\n";
+        await _page.GetByLabel("File dữ liệu gian hàng").SetInputFilesAsync(new FilePayload { Name = "laz.csv", MimeType = "text/csv", Buffer = Encoding.UTF8.GetBytes(lazCsv) });
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Thêm gian hàng" }).ClickAsync();
+        await Toast("Đã thêm gian hàng TUI-LAZ-001 · đã tải 1 SKU");
+        await Expect("Danh sách gian hàng (4)");
+        await _page.GetByLabel("Xem dữ liệu TUI-LAZ-001").ClickAsync();
+        await Expect("Áo LazMall");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đóng" }).ClickAsync();
+        await _page.GetByLabel("Xóa file TUI-LAZ-001").ClickAsync();
+        await Toast("Đã xóa file dữ liệu TUI-LAZ-001");
+
         await Visit("sku", "Danh mục sản phẩm (10)");
         // Upload CSV mới → thêm 1 SKU
         var csv = "platform,sku,ten_san_pham,nganh,gia_ban,gia_von,so_luong_ban\nShopee,NGA-UI-01,Áo UI test,NGA,150000,70000,50\n";
@@ -203,7 +237,11 @@ public class UiFlowTests : IAsyncLifetime
         await Expect("Lợi nhuận ròng");
 
         // 401 của lần cố tình nhập sai mật khẩu là kỳ vọng; ngoài ra không được có lỗi JS/HTTP nào
-        Assert.Empty(_jsErrors.Where(e => !(e.Contains("401") && e.Contains("/api/auth/login"))));
+        // (và 403 của lần cố tình nhập sai mật khẩu khi mở khóa thông tin doanh nghiệp)
+        static bool Expected(string e) =>
+            (e.Contains("/api/auth/login") && (e.Contains("401") || e.StartsWith("console: Failed to load resource"))) ||
+            (e.Contains("/api/auth/verify-password") && (e.Contains("403") || e.StartsWith("console: Failed to load resource")));
+        Assert.DoesNotContain(_jsErrors, e => !Expected(e));
     }
 
     [Fact]

@@ -35,10 +35,10 @@ Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ l
 - [ ] **DB-9** Danh sách chính sách mới nhất: tên, nền tảng, ngày cập nhật, ngày hiệu lực, trạng thái, đường dẫn nguồn chính thức; link sang Policy Hub.
 
 ## 3. NỘI DUNG 3 – Trang quản lý doanh nghiệp
-- [ ] **BIZ-1** Thông tin doanh nghiệp **mặc định khóa chỉnh sửa**; nút **“Chỉnh sửa thông tin”** → **nhập lại mật khẩu** để xác thực → mới được cập nhật.
-- [ ] **BIZ-2** Danh sách gian hàng: **STT | Mã shop | Sàn | File dữ liệu | Ngày tải lên gần nhất | Thao tác**.
-- [ ] **BIZ-3** **Thêm shop mới** (modal: chọn sàn, tên gian hàng\*, loại gian hàng, ngành hàng\* chọn nhiều, tải file dữ liệu tùy chọn, tải file mẫu).
-- [ ] **BIZ-4** File dữ liệu từng shop: **tải lên, xem, tải xuống, cập nhật, xóa**.
+- [x] **BIZ-1** Thông tin doanh nghiệp **mặc định khóa chỉnh sửa**; nút **“Chỉnh sửa thông tin”** → **nhập lại mật khẩu** để xác thực → mới được cập nhật.
+- [x] **BIZ-2** Danh sách gian hàng: **STT | Mã shop | Sàn | File dữ liệu | Ngày tải lên gần nhất | Thao tác**.
+- [x] **BIZ-3** **Thêm shop mới** (modal: chọn sàn, tên gian hàng\*, loại gian hàng, ngành hàng\* chọn nhiều, tải file dữ liệu tùy chọn, tải file mẫu).
+- [x] **BIZ-4** File dữ liệu từng shop: **tải lên, xem, tải xuống, cập nhật, xóa**.
 
 ## 4. NỘI DUNG 4 – Quản lý SKU
 - [ ] **SKU-1** Bố cục: chọn **Sàn** (Tất cả sàn / Shopee / TikTok Shop / Lazada) + **Gian hàng** (Tất cả shop / shop cụ thể), ô tìm kiếm, bảng Mã SKU / Tên sản phẩm / Giá vốn / Tồn kho.

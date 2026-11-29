@@ -124,6 +124,8 @@ async function route(keepScroll) {
   let page = h[0] || 'dashboard';
   const y = window.scrollY;
   let err = null;
+  // Điều hướng mới (không phải vẽ lại): đóng modal, khóa lại form thông tin doanh nghiệp
+  if (!keepScroll) { ui.modal = null; ui.bizUnlocked = false; ui.bizPwd = null; }
   try {
     if (!TOKEN) page = 'login';
     else {
@@ -145,8 +147,9 @@ async function route(keepScroll) {
   if (page === 'login') app.innerHTML = viewLogin();
   else if (!SES) app.innerHTML = `<div class="content" style="margin:40px auto">${errorBox(err)}</div>`; // chưa tải được phiên
   else if (page === 'onboarding') app.innerHTML = err ? errorBox(err) : viewOnboarding(+(h[1] || 1));
-  else app.innerHTML = shell(page, err ? errorBox(err) : VIEWS[page]());
+  else app.innerHTML = shell(page, err ? errorBox(err) : VIEWS[page]()) + modalView();
   if (window.lucide) lucide.createIcons();
+  const af = document.querySelector('.modal [autofocus]'); if (af) af.focus();
   if (!err) (AFTER[page] || (() => {}))();
   else if (page === 'login') toast(err);
   window.scrollTo(0, keepScroll ? y : 0);
@@ -326,6 +329,84 @@ const A = {
       download(b, `mau-du-lieu-${shop ? shop.code : 'platform-shock'}.${fmtx}`);
     } catch (e) { toast(e.message); }
   },
+
+  // --- Modal dùng chung ---
+  openModal(kind, title, sub, data) { ui.modal = { kind, title, sub, data: data || {} }; rerender(); },
+  closeModal() { ui.modal = null; rerender(); },
+  mSet(k, v, redraw) { ui.modal.data[k] = v; if (redraw) rerender(); },
+  mInd(_, name, on) {
+    const a = ui.modal.data.industries, k = a.indexOf(name);
+    if (on && k < 0) a.push(name); if (!on && k >= 0) a.splice(k, 1);
+    const el = $('#ms-99'); if (el) el.innerHTML = a.length ? esc(a.join(', ')) : '<span class="muted">Chọn ngành hàng</span>';
+  },
+  mIndNew(_, v) { v = (v || '').trim(); if (v && !ui.modal.data.industries.includes(v)) { ui.modal.data.industries.push(v); rerender(); } },
+  mFile(input) {
+    const f = input.files ? input.files[0] : input; if (!f) return;
+    try { checkDataFile(f); } catch (e) { return toast(e.message); }
+    ui.modal.file = f; ui.modal.data.fileName = f.name; const el = $('#m-file'); if (el) el.textContent = f.name;
+  },
+
+  // --- Quản lý doanh nghiệp: khóa / mở khóa bằng mật khẩu ---
+  bizUnlock() {
+    if (!SES.me.hasPassword) { ui.bizUnlocked = true; ui.bizPwd = null; toast('Tài khoản đăng nhập bằng Google – đã mở khóa chỉnh sửa'); return rerender(); }
+    A.openModal('pwd', 'Xác thực để chỉnh sửa', 'Thông tin doanh nghiệp đang được khóa để tránh thay đổi ngoài ý muốn.');
+  },
+  bizVerify: run(async () => {
+    const pwd = $('#re-pwd').value;
+    if (!pwd) throw new Error('Vui lòng nhập mật khẩu');
+    await post('/api/auth/verify-password', { password: pwd });
+    ui.bizUnlocked = true; ui.bizPwd = pwd; ui.modal = null; initCoEdit();
+    return 'Đã xác thực – bạn có thể chỉnh sửa thông tin';
+  }),
+  bizSave: run(async () => {
+    await A.saveCompanyData(ui.bizPwd);
+    ui.bizUnlocked = false; ui.bizPwd = null;
+    return 'Đã lưu thông tin doanh nghiệp';
+  }),
+  bizCancel() { ui.bizUnlocked = false; ui.bizPwd = null; initCoEdit(); rerender(); },
+
+  // --- Gian hàng: thêm / sửa / xóa, file dữ liệu từng shop ---
+  shopModal(id) {
+    const s = id && SES.co.shops.find(x => x.id === id);
+    A.openModal('shop', s ? 'Sửa gian hàng ' + s.code : 'Thêm gian hàng mới', s ? 'Cập nhật thông tin hoặc tải file dữ liệu mới cho gian hàng.' : 'Điền thông tin để thêm gian hàng vào hệ thống.',
+      s ? { id: s.id, platform: s.platform, name: s.name, type: s.type, isNew: s.isNew, industries: s.industryNames.slice() }
+        : { platform: 'SHO', name: '', type: 'normal', isNew: true, industries: [] });
+  },
+  shopSave: run(async () => {
+    const m = ui.modal, d = m.data;
+    if (!d.name.trim()) throw new Error('Vui lòng nhập tên gian hàng');
+    if (!d.industries.length) throw new Error('Vui lòng chọn ít nhất một ngành hàng kinh doanh');
+    const body = { platform: d.platform, name: d.name.trim(), type: d.type, isNew: !!d.isNew, industries: d.industries };
+    const shop = d.id ? await put('/api/company/shops/' + d.id, body) : await api('/api/company/shops', { method: 'POST', body });
+    let msg = (d.id ? 'Đã cập nhật gian hàng ' : 'Đã thêm gian hàng ') + shop.code;
+    if (m.file) {
+      const form = new FormData(); form.append('file', m.file);
+      const r = await api(`/api/company/shops/${shop.id}/file`, { method: 'POST', form });
+      msg += ` · đã tải ${r.skus} SKU`;
+    }
+    ui.modal = null; await refreshCompany(); await ensureSkus(true);
+    return msg;
+  }),
+  shopDelete: run(async id => {
+    const s = SES.co.shops.find(x => x.id === id);
+    if (!confirm(`Xóa gian hàng ${s.code}? Dữ liệu SKU của shop này cũng bị xóa.`)) return;
+    await del('/api/company/shops/' + id); ui.modal = null; await refreshCompany(); await ensureSkus(true);
+    return 'Đã xóa gian hàng ' + s.code;
+  }),
+  shopView: run(async id => {
+    const s = SES.co.shops.find(x => x.id === id);
+    const d = await api(`/api/company/shops/${id}/data`);
+    ui.modal = { kind: 'shopdata', title: 'Dữ liệu gian hàng ' + s.code, sub: d.fileName ? `File: ${d.fileName}` : 'Dữ liệu phân bổ từ file chung / dữ liệu mẫu', data: d };
+  }),
+  async shopDownload(id) {
+    try { const s = SES.co.shops.find(x => x.id === id); download(await api(`/api/company/shops/${id}/file`, { blob: true }), s.dataFile); } catch (e) { toast(e.message); }
+  },
+  shopFileDel: run(async id => {
+    const s = SES.co.shops.find(x => x.id === id);
+    if (!confirm(`Xóa file dữ liệu của ${s.code}? SKU chỉ bán ở shop này sẽ bị xóa khỏi danh mục.`)) return;
+    await del(`/api/company/shops/${id}/file`); await refreshCompany(); await ensureSkus(true);
+    return 'Đã xóa file dữ liệu ' + s.code;
+  }),
 
   // --- Bộ lọc / trạng thái giao diện ---
   set(k, v) { ui[k] = v; rerender(); },
@@ -670,12 +751,76 @@ AFTER.dashboard = () => {
   mkChart('c-pie', { type: 'doughnut', data: { labels: PKEYS.map(pname), datasets: [{ data: PKEYS.map(p => bp(p).revenue), backgroundColor: colors, borderWidth: 0 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'right', labels: { usePointStyle: true, boxWidth: 8 } } } } });
 };
 
-// ---------- Business ----------
-LOAD.business = async () => { await Promise.all([refreshCompany(), ensureOpts()]); initCoEdit(); };
-VIEWS.business = () => `${companyForm(true)}
-  <section class="card"><div class="card-h"><div class="title">${ic('store')}<h2>Danh sách gian hàng (${SES.co.shops.length})</h2></div></div>
-    <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Tên shop</th><th>Ngành hàng</th><th>File dữ liệu</th></tr>
-    ${SES.co.shops.map(x => `<tr><td class="bold">${esc(x.code)}</td><td>${plat(x.platform)}</td><td class="small">${esc(x.name)} <span class="badge grey">${SHOP_TYPE[x.type]}</span></td><td class="small">${esc(x.industryNames.join(', '))}</td><td class="small">${esc(x.dataFile || (x.dataSkus ? x.dataSkus + ' SKU' : '—'))}</td></tr>`).join('')}</table></div></section>`;
+// ---------- Modal ----------
+const MODALS = {};
+function modalView() {
+  const m = ui.modal; if (!m || !MODALS[m.kind]) return '';
+  return `<div class="modal-scrim" onclick="if(event.target===this)A.closeModal()"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+    <div class="modal-h"><div><h2 id="m-title">${esc(m.title)}</h2>${m.sub ? `<p class="small muted">${esc(m.sub)}</p>` : ''}</div><button class="icon-btn" aria-label="Đóng" onclick="A.closeModal()">${ic('x')}</button></div>
+    <div class="modal-b">${MODALS[m.kind](m)}</div></div></div>`;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.modal) A.closeModal(); });
+
+MODALS.pwd = () => `<form class="stack" onsubmit="event.preventDefault();A.bizVerify()">
+  <p class="small">Vui lòng nhập lại mật khẩu đăng nhập để mở khóa chỉnh sửa thông tin doanh nghiệp.</p>
+  <div class="field"><label for="re-pwd">Mật khẩu</label><input class="input" id="re-pwd" type="password" autocomplete="current-password" autofocus></div>
+  <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" onclick="A.closeModal()">Hủy</button><button class="btn btn-primary">${ic('shield-check')} Xác thực</button></div></form>`;
+
+MODALS.shop = m => {
+  const d = m.data, edit = !!d.id;
+  const radio = (name, val, cur, label, key) => `<label class="check"><input type="radio" name="${name}" ${cur === val ? 'checked' : ''} onchange="A.mSet('${key}',${js(val)},true)"> ${label}</label>`;
+  return `<form class="stack" onsubmit="event.preventDefault();A.shopSave()">
+    <div class="field"><label>1. Chọn sàn thương mại điện tử</label><div class="grid g3">${PKEYS.map(p => `<label class="pcard sm ${p} ${d.platform === p ? 'on' : ''}"><span class="row" style="gap:8px">${PLAT_MARK(p)}<b>${pname(p)}</b></span>
+      <input type="radio" name="m-plat" ${d.platform === p ? 'checked' : ''} ${edit ? 'disabled' : ''} aria-label="Sàn ${pname(p)}" onchange="A.mSet('platform','${p}',true)"></label>`).join('')}</div></div>
+    <div class="field"><label>2. Thông tin gian hàng</label>
+      <div class="grid g2c" style="align-items:end"><div class="field"><label for="m-name">Tên gian hàng *</label><input class="input" id="m-name" value="${esc(d.name)}" placeholder="Nhập tên gian hàng" oninput="A.mSet('name',this.value)" autofocus></div>
+        <div class="field"><label>Loại gian hàng</label><div class="row wrap" style="min-height:44px">${radio('m-type', 'normal', d.type, 'Shop thường', 'type')}${radio('m-type', 'mall', d.type, 'Mall', 'type')}
+          <span class="muted">·</span>${radio('m-new', true, !!d.isNew, 'Shop mới', 'isNew')}${radio('m-new', false, !!d.isNew, 'Shop cũ', 'isNew')}</div></div></div>
+      <div class="field" style="margin-top:8px"><label>Ngành hàng kinh doanh * <span class="xs muted">(có thể chọn nhiều)</span></label>${multiSelect(99, d.industries, 'A.mInd', 'A.mIndNew')}</div></div>
+    <div class="field"><label>3. Tải file dữ liệu <span class="muted">(tùy chọn)</span></label>
+      <label class="drop sm" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="event.preventDefault();this.classList.remove('over');A.mFile(event.dataTransfer.files[0])">
+        ${ic('upload-cloud')}<div>Kéo thả file vào đây hoặc <b>chọn file tải lên</b></div><div class="xs muted">Định dạng hỗ trợ: .xlsx, .csv · tối đa 20MB</div>
+        <div id="m-file" class="small bold">${esc(d.fileName || '')}</div><input type="file" hidden accept=".csv,.xlsx" aria-label="File dữ liệu gian hàng" onchange="A.mFile(this)"></label>
+      <div class="row wrap"><button type="button" class="btn btn-ghost btn-sm" onclick="A.template(${edit ? d.id : 'null'},'xlsx')">${ic('file-down')} Tải file mẫu</button></div>
+      <div class="hint">${ic('info')}<span>Bạn có thể bỏ qua bước tải file và bổ sung sau.</span></div></div>
+    <div class="row between wrap">${edit ? `<button type="button" class="btn btn-danger" onclick="A.shopDelete(${d.id})">${ic('trash-2')} Xóa gian hàng</button>` : '<span></span>'}
+      <div class="row"><button type="button" class="btn btn-ghost" onclick="A.closeModal()">Hủy</button><button class="btn btn-primary">${edit ? 'Lưu thay đổi' : 'Thêm gian hàng'}</button></div></div>
+  </form>`;
+};
+
+MODALS.shopdata = m => `<div class="table-wrap" style="max-height:60vh"><table class="t"><tr><th>SKU</th><th>Mã trên sàn</th><th class="num">Giá bán</th><th class="num">Tồn kho</th><th class="num">Đã bán</th></tr>
+  ${m.data.rows.map(r => `<tr><td><div class="bold small">${esc(r.name)}</div><div class="xs muted">${esc(r.sku)}</div></td><td class="small">${esc(r.platformSku || '—')}</td><td class="num">${fmt(r.price)}</td><td class="num">${fmtN(r.stock)}</td><td class="num">${fmtN(r.sold)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Chưa có dữ liệu</td></tr>'}
+  </table></div>`;
+
+// ---------- Business: thông tin doanh nghiệp (khóa mặc định) + danh sách gian hàng ----------
+LOAD.business = async () => { await Promise.all([refreshCompany(), ensureOpts()]); if (!ui.bizUnlocked) initCoEdit(); };
+VIEWS.business = () => {
+  const locked = !ui.bizUnlocked;
+  const head = locked
+    ? `<div class="row wrap"><span class="badge grey">${ic('lock')} Đang khóa chỉnh sửa</span><button class="btn btn-primary btn-sm" onclick="A.bizUnlock()">${ic('pencil')} Chỉnh sửa thông tin</button></div>`
+    : `<span class="badge ok">${ic('lock-open')} Đã xác thực – đang chỉnh sửa</span>`;
+  return `${companyForm(locked, head)}
+    ${locked ? '' : `<div class="row" style="justify-content:flex-end;margin-top:-8px"><button class="btn btn-ghost" onclick="A.bizCancel()">Hủy</button><button class="btn btn-primary" onclick="A.bizSave()">${ic('save')} Lưu thông tin</button></div>`}
+    ${shopListCard()}`;
+};
+function shopListCard() {
+  const shops = SES.co.shops;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('store')}<div><h2>Danh sách gian hàng (${shops.length})</h2><p class="small muted">File dữ liệu từng shop có thể tải lên, xem, tải xuống, cập nhật và xóa.</p></div></div>
+      <button class="btn btn-primary btn-sm" onclick="A.shopModal()">${ic('plus')} Thêm shop mới</button></div>
+    <div class="table-wrap"><table class="t"><tr><th>STT</th><th>Mã shop</th><th>Sàn</th><th>Tên shop · ngành hàng</th><th>File dữ liệu</th><th>Ngày tải lên gần nhất</th><th>Thao tác</th></tr>
+    ${shops.map((s, i) => `<tr><td class="muted">${String(i + 1).padStart(2, "0")}</td><td class="bold nowrap">${esc(s.code)}</td><td>${plat(s.platform)}</td>
+      <td><div class="small bold">${esc(s.name)} <span class="badge grey">${SHOP_TYPE[s.type]}</span>${s.isNew ? ' <span class="badge">Shop mới</span>' : ''}</div><div class="xs muted">${esc(s.industryNames.join(', '))}</div></td>
+      <td class="small">${s.dataFile ? `<span class="row" style="gap:6px">${ic('file-spreadsheet')}<span>${esc(s.dataFile)} <span class="muted">(${s.dataSkus} SKU)</span></span></span>` : s.dataSkus ? `<span class="muted">Dữ liệu chung · ${s.dataSkus} SKU</span>` : '<span class="badge grey">Chưa có file</span>'}</td>
+      <td class="small muted nowrap">${s.dataUpdatedAt ? new Date(s.dataUpdatedAt).toLocaleString('vi-VN') : '—'}</td>
+      <td class="nowrap">
+        <button class="icon-btn" title="Xem dữ liệu" aria-label="Xem dữ liệu ${esc(s.code)}" onclick="A.shopView(${s.id})" ${s.dataSkus ? '' : 'disabled'}>${ic('eye')}</button>
+        <button class="icon-btn" title="Tải xuống file gốc" aria-label="Tải xuống file ${esc(s.code)}" onclick="A.shopDownload(${s.id})" ${s.dataFile ? '' : 'disabled'}>${ic('download')}</button>
+        <label class="icon-btn" title="${s.dataFile ? 'Cập nhật file' : 'Tải lên file'}">${ic('upload')}<input type="file" hidden accept=".csv,.xlsx" aria-label="Tải file ${esc(s.code)}" onchange="A.shopFile(${s.id},this)"></label>
+        <button class="icon-btn" title="Sửa gian hàng" aria-label="Sửa gian hàng ${esc(s.code)}" onclick="A.shopModal(${s.id})">${ic('pencil')}</button>
+        <button class="icon-btn" title="Xóa file dữ liệu" aria-label="Xóa file ${esc(s.code)}" onclick="A.shopFileDel(${s.id})" ${s.dataFile || s.dataSkus ? '' : 'disabled'}>${ic('trash-2')}</button>
+      </td></tr>`).join('') || '<tr><td colspan="7" class="empty">Chưa có gian hàng nào</td></tr>'}
+    </table></div></section>`;
+}
 
 // ---------- SKU ----------
 LOAD.sku = async () => {

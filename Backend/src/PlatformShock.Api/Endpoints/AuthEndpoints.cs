@@ -74,9 +74,20 @@ public static class AuthEndpoints
             var u = await db.Users.AsNoTracking().Include(x => x.Company).FirstOrDefaultAsync(x => x.Id == principal.UserId());
             return u is null ? Results.Unauthorized() : Results.Ok(new
             {
-                u.Id, u.Email, u.Name,
+                u.Id, u.Email, u.Name, hasPassword = u.PasswordHash is not null,
                 company = new { u.Company.Id, u.Company.Name, u.Company.Code, u.Company.Onboarded, u.Company.Connected },
             });
+        }).RequireAuthorization();
+
+        // Xác thực lại mật khẩu trước thao tác nhạy cảm (mở khóa chỉnh sửa thông tin doanh nghiệp)
+        cred.MapPost("/verify-password", async (VerifyPasswordRequest req, ClaimsPrincipal principal, AppDbContext db) =>
+        {
+            var u = await db.Users.FirstOrDefaultAsync(x => x.Id == principal.UserId());
+            if (u is null) return Results.Unauthorized();
+            if (u.PasswordHash is null) return Results.Ok(new { verified = true, passwordRequired = false });
+            return AccountService.CheckPassword(u, req.Password ?? "")
+                ? Results.Ok(new { verified = true, passwordRequired = true })
+                : Results.Problem("Mật khẩu không đúng.", statusCode: StatusCodes.Status403Forbidden);
         }).RequireAuthorization();
     }
 }

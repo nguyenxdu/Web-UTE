@@ -17,6 +17,8 @@ public sealed record RegisterRequest(
 
 public sealed record LoginRequest([property: Required, EmailAddress] string Email, [property: Required] string Password);
 
+public sealed record VerifyPasswordRequest(string? Password);
+
 public sealed record GoogleLoginRequest([property: Required] string IdToken, [property: MaxLength(200)] string? CompanyName = null);
 
 // ---- Doanh nghiệp & onboarding (M2) ----

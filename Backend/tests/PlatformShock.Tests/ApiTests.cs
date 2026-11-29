@@ -202,6 +202,39 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Business_LockedInfoRequiresPassword_AndShopManagement()
+    {
+        var c = await Register(company: "Công ty KHOA");
+        await Json(await c.PutAsJsonAsync("/api/company/shops", new { shops = new[] { new { platform = "SHO", name = "KHOA 1", industries = new[] { "NGA" } } } }));
+        await Json(await c.PostAsync("/api/data/sample", null));
+        await Json(await c.PutAsJsonAsync("/api/company", new { name = "Khóa", code = "KHOA", businessType = "Công ty TNHH" }));
+        await Json(await c.PutAsJsonAsync("/api/company/onboarding", new { onboarded = true }));
+
+        // Sau onboarding: thông tin bị khóa – thiếu/sai mật khẩu → 403
+        var body = new { name = "Khóa mới", code = "KHOA", businessType = "Công ty TNHH", password = (string?)null };
+        Assert.Equal(HttpStatusCode.Forbidden, (await c.PutAsJsonAsync("/api/company", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await c.PutAsJsonAsync("/api/company", body with { password = "sai" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await c.PostAsJsonAsync("/api/auth/verify-password", new { password = "sai" })).StatusCode);
+        Assert.True((await Json(await c.PostAsJsonAsync("/api/auth/verify-password", new { password = "secret12" }))).GetProperty("verified").GetBoolean());
+        var ok = await Json(await c.PutAsJsonAsync("/api/company", body with { password = "secret12" }));
+        Assert.Equal("Khóa mới", ok.GetProperty("name").GetString());
+        Assert.True((await Json(await c.GetAsync("/api/auth/me"))).GetProperty("hasPassword").GetBoolean());
+
+        // Thêm shop mới (tên bắt buộc), sửa, xóa
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/company/shops", new { platform = "LAZ", industries = new[] { "NGA" } })).StatusCode);
+        var created = await c.PostAsJsonAsync("/api/company/shops", new { platform = "LAZ", name = "KHOA LazMall", type = "mall", isNew = false, industries = new[] { "NGA", "Sức khỏe" } });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var shop = await Json(created);
+        Assert.Equal("KHOA-LAZ-001", shop.GetProperty("code").GetString());
+        Assert.Contains("Sức khỏe", shop.GetProperty("industryNames").EnumerateArray().Select(x => x.GetString()));
+        var id = shop.GetProperty("id").GetInt32();
+        var upd = await Json(await c.PutAsJsonAsync($"/api/company/shops/{id}", new { platform = "LAZ", name = "KHOA Lazada", type = "normal" }));
+        Assert.Equal("normal", upd.GetProperty("type").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/company/shops/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.DeleteAsync($"/api/company/shops/{id}")).StatusCode);
+    }
+
+    [Fact]
     public async Task ShopFile_UploadViewDownloadReplaceDelete_AndTemplates()
     {
         var c = await Register(company: "Công ty ADB");
