@@ -227,6 +227,25 @@ i.dot{display:inline-block;width:10px;height:10px;border-radius:99px;flex:none}
 .bulkbar select.input,.t select.input,.t input.input{width:auto}
 .t tr.locked td{background:#fafaf7}
 
+/* Mô phỏng */
+.sim2{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start}
+@media(max-width:1100px){.sim2{grid-template-columns:1fr}}
+.sim-right{position:sticky;top:96px}
+@media(max-width:1100px){.sim-right{position:static}}
+.segs{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}
+.seg{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 10px;font-weight:600;font-size:13.5px;cursor:pointer}
+.seg.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.inunit{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:#fff;padding-right:12px}
+.inunit .input{border:none;box-shadow:none!important}
+.inunit span{font-size:12px;color:var(--muted)}
+.simbig{font-size:34px;font-weight:800;letter-spacing:-.02em}
+.simt td{padding:8px 4px}
+.simt tr.head td{font-weight:700}
+.simt tr:not(.head):not(.total) td:first-child{padding-left:16px;color:var(--ink-2)}
+.simt tr.total td{font-weight:800;color:var(--ok);border-top:2px solid var(--line)}
+.tile{padding:16px;display:flex;flex-direction:column;gap:4px;background:#f8fafc;box-shadow:none}
+.tile b{font-size:20px}
+
 /* Modal */
 .modal-scrim{position:fixed;inset:0;background:rgba(30,27,75,.35);z-index:50;display:grid;place-items:center;padding:16px;overflow:auto}
 .modal{background:#fff;border-radius:20px;box-shadow:var(--sh-2);width:min(680px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column}

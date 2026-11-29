@@ -63,9 +63,9 @@ Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ l
 - [x] **PRC-7** Giao diện 2 – Đề xuất giá bán mới: LN mục tiêu = LN thay đổi × (1 + tỷ lệ mong muốn); Giá đề xuất = (LN mục tiêu + tổng chi phí cố định) / (1 − tổng tỷ lệ phí theo giá bán).
 
 ## 7. NỘI DUNG – Mô phỏng
-- [ ] **SIM-1** Máy tính lợi nhuận/đơn kiểu adtek: chọn sàn, cửa hàng tiêu chuẩn / Mall, hộ cá nhân / công ty, danh mục; đặt hàng (giá bán, số mặt hàng/đơn, voucher, phí ship người mua trả); chi phí (giá vốn, đóng gói, ROAS, hoa hồng liên kết, tỷ lệ hoàn, chi phí đơn hoàn, chi phí khác, lãi mục tiêu); phí thị trường (phí cố định, phí giao dịch, phí mỗi đơn, thuế khấu trừ, Voucher Xtra, đặt lại mặc định).
-- [ ] **SIM-2** Kết quả: LN/đơn + % lãi, thanh cơ cấu, bảng chi tiết (doanh thu hàng hóa → thanh toán vào ví → LN/đơn), phí & thuế %, ROAS hòa vốn, chi QC tối đa để hòa vốn, giá hòa vốn, giá bán theo lãi mục tiêu, so sánh 3 sàn.
-- [ ] **SIM-3** Nút **Xác nhận**: quay về trang Tính giá, lưu dữ liệu mô phỏng cho SKU đó và chuyển trạng thái **đã xác nhận (khóa)**.
+- [x] **SIM-1** Máy tính lợi nhuận/đơn kiểu adtek: chọn sàn, cửa hàng tiêu chuẩn / Mall, hộ cá nhân / công ty, danh mục; đặt hàng (giá bán, số mặt hàng/đơn, voucher, phí ship người mua trả); chi phí (giá vốn, đóng gói, ROAS, hoa hồng liên kết, tỷ lệ hoàn, chi phí đơn hoàn, chi phí khác, lãi mục tiêu); phí thị trường (phí cố định, phí giao dịch, phí mỗi đơn, thuế khấu trừ, Voucher Xtra, đặt lại mặc định).
+- [x] **SIM-2** Kết quả: LN/đơn + % lãi, thanh cơ cấu, bảng chi tiết (doanh thu hàng hóa → thanh toán vào ví → LN/đơn), phí & thuế %, ROAS hòa vốn, chi QC tối đa để hòa vốn, giá hòa vốn, giá bán theo lãi mục tiêu, so sánh 3 sàn.
+- [x] **SIM-3** Nút **Xác nhận**: quay về trang Tính giá, lưu dữ liệu mô phỏng cho SKU đó và chuyển trạng thái **đã xác nhận (khóa)**.
 
 ## 8. NEW – Role Admin (System Admin)
 - [ ] **ADM-0** Role admin: tài khoản admin riêng, chỉ admin vào được `/admin`; admin **không** truy cập dữ liệu kinh doanh/SKU của doanh nghiệp. Luồng: Đăng nhập → Dashboard → Quản lý chính sách → Tải file → AI phân tích & đối chiếu → Admin xác minh → Công bố → Ghi nhật ký.

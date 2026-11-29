@@ -600,6 +600,36 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         Assert.Equal(2, (await Json(await c.PostAsJsonAsync("/api/pricing/unconfirm", new { shopId = sho, which = "next" }))).GetProperty("unlocked").GetInt32());
     }
 
+    [Fact]
+    public async Task FeeSim_DefaultsByCategory_FromSku_CompareThreePlatforms()
+    {
+        var c = await Demo();
+        // Mặc định: Shopee shop thường, Sách & VPP → phí cố định 16% (mức cao nhất); TikTok Mall Vẻ đẹp → 19,8%
+        var d = await Json(await c.GetAsync("/api/feesim/defaults?platform=SHO&mall=false&category=" + Uri.EscapeDataString("Sách và văn phòng phẩm")));
+        Assert.Equal(0.16, d.GetProperty("input").GetProperty("fixedPct").GetDouble(), 6);
+        var m = await Json(await c.GetAsync("/api/feesim/defaults?platform=TTK&mall=true&category=" + Uri.EscapeDataString("Vẻ đẹp")));
+        Assert.Equal(0.198, m.GetProperty("input").GetProperty("fixedPct").GetDouble(), 6);
+        Assert.Equal(0, m.GetProperty("input").GetProperty("taxPct").GetDouble()); // demo là Công ty TNHH
+
+        // Kết quả + so sánh 3 sàn
+        var r = await Json(await c.PostAsJsonAsync("/api/feesim", d.GetProperty("input")));
+        Assert.Equal(3, r.GetProperty("compare").GetArrayLength());
+        Assert.Single(r.GetProperty("compare").EnumerateArray(), x => x.GetProperty("current").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/feesim", new { price = 100000, items = 0 })).StatusCode);
+
+        // Mở từ trang Tính giá: điền sẵn giá/chi phí SKU và phí theo chính sách sắp diễn ra của shop
+        var shops = (await Json(await c.GetAsync("/api/company/shops"))).EnumerateArray().ToList();
+        var mall = shops.Single(s => s.GetProperty("code").GetString() == "ABC-SHO-002").GetProperty("id").GetInt32();
+        var fs = await Json(await c.GetAsync($"/api/feesim/defaults?shopId={mall}&sku=NGB-SRM-01&which=next"));
+        var inp = fs.GetProperty("input");
+        Assert.Equal(200000, inp.GetProperty("price").GetDouble());
+        Assert.Equal(100000, inp.GetProperty("cost").GetDouble());
+        Assert.True(inp.GetProperty("mall").GetBoolean());
+        Assert.True(inp.GetProperty("fixedPct").GetDouble() > 0.13);              // 13% + phụ phí Mall danh mục
+        Assert.Equal(3000 + 2700, inp.GetProperty("perOrderFee").GetDouble());    // hạ tầng + PiShip
+        Assert.Equal("ABC-SHO-002", fs.GetProperty("context").GetProperty("shopCode").GetString());
+    }
+
     // ---------------- Giai đoạn 3: chính sách ----------------
 
     [Fact]

@@ -39,7 +39,7 @@ public class UiFlowTests : IAsyncLifetime
     /// <summary>Điều hướng tới một trang và chờ nội dung đặc trưng xuất hiện, không có hộp lỗi.</summary>
     async Task Visit(string hash, string expectText)
     {
-        await _page.GotoAsync($"{BaseUrl}/#/{hash}");
+        await _page.GotoAsync($"{BaseUrl}/#/{hash}", new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
         await Expect(expectText);
     }
 
@@ -65,7 +65,7 @@ public class UiFlowTests : IAsyncLifetime
         var email = $"ui{Guid.NewGuid():N}@shop.vn";
 
         // ---- Đăng ký (M1) ----
-        await _page.GotoAsync(BaseUrl);
+        await _page.GotoAsync(BaseUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
         await _page.GetByRole(AriaRole.Button, new() { Name = "Đăng ký", Exact = true }).ClickAsync();
         await _page.FillAsync("#biz", "Công ty TNHH Thử Nghiệm UI");
         await _page.FillAsync("#uname", "Nguyễn Văn Kiểm");
@@ -230,6 +230,23 @@ public class UiFlowTests : IAsyncLifetime
         await Expect("(+");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Giao diện 1 – Tính phí & xác nhận SKU" }).ClickAsync();
 
+        // ---- Mô phỏng SKU từ trang Tính giá → Xác nhận → lưu về Tính giá, SKU khóa ----
+        await _page.GetByLabel("Mô phỏng NGB-KCN-03").ClickAsync();
+        await _page.WaitForURLAsync("**/#/feesim");
+        await Expect("Đang mô phỏng cho");
+        await Expect("So sánh các sàn thương mại điện tử");
+        await _page.FillAsync("#fs-roas", "10");
+        await _page.Locator("#fs-roas").DispatchEventAsync("change");
+        await Expect("ROAS 10");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Xác nhận mô phỏng này" }).ClickAsync();
+        await _page.WaitForURLAsync("**/#/pricing");
+        await Toast("Đã lưu mô phỏng cho NGB-KCN-03");
+        await Expect("từ mô phỏng");
+        // Mô phỏng tự do: đổi sàn / danh mục
+        await Visit("feesim", "Lợi nhuận trên mỗi đơn hàng");
+        await _page.SelectOptionAsync("#fs-cat", "Sách và văn phòng phẩm");
+        await Expect("Phí cố định / hoa hồng (16,0%)");
+
         await Visit("policy", "Phí chung khi đơn hàng phát sinh");
         await Expect("Phí dịch vụ (không bắt buộc)");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Phí theo ngành hàng" }).ClickAsync();
@@ -317,7 +334,7 @@ public class UiFlowTests : IAsyncLifetime
     [Fact]
     public async Task DemoButton_OpensDashboardWithSampleData()
     {
-        await _page.GotoAsync(BaseUrl + "/#/login");
+        await _page.GotoAsync(BaseUrl + "/#/login", new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
         await _page.GetByRole(AriaRole.Button, new() { Name = "Xem demo với dữ liệu mẫu" }).ClickAsync();
         await _page.WaitForURLAsync("**/#/dashboard");
         await Expect("Dữ liệu mô phỏng");

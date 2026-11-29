@@ -265,6 +265,40 @@ public class AnalysisTests
         Assert.Equal(200_000, PricingEngine.Suggest(r.ProfitAfter, 0, PricingEngine.OwnCost(s, "TTK"), r.New).Price!.Value, 3);
     }
 
+    // ---- Mô phỏng lợi nhuận mỗi đơn: đối chiếu ví dụ trong FixEssueWeb.pdf (Shopee, cửa hàng tiêu chuẩn, hộ cá nhân, Sách & VPP) ----
+    [Fact]
+    public void FeeSim_MatchesSpecExample()
+    {
+        var r = FeeSimulator.Run(new FeeSimInput(Platform: "SHO", Category: "Sách và văn phòng phẩm", Price: 200_000, Items: 1, SellerVoucher: 10_000,
+            BuyerShipping: 0, Cost: 100_000, Packaging: 3_000, Roas: 8, AffiliatePct: 0, ReturnRate: 0.03, ReturnCost: 35_000, OtherCost: 0,
+            TargetMargin: 0.15, FixedPct: 0.16, TransPct: 0.06, PerOrderFee: 3_000, TaxPct: 0.015));
+        Assert.Equal(190_000, r.Revenue, 6);       // Doanh thu hàng hóa
+        Assert.Equal(30_400, r.FixedFee, 6);       // Phí cố định 16%
+        Assert.Equal(11_400, r.TransFee, 6);       // Phí giao dịch 6%
+        Assert.Equal(2_850, r.Tax, 6);             // Thuế khấu trừ 1,5%
+        Assert.Equal(142_350, r.Wallet, 6);        // Thanh toán vào ví
+        Assert.Equal(23_750, r.Ads, 6);            // Quảng cáo ROAS 8
+        Assert.Equal(1_050, r.ReturnReserve, 6);   // Trả lại dự trữ
+        Assert.Equal(14_550, r.Profit, 6);         // LN mỗi đơn
+        Assert.Equal(0.077, r.Margin, 3);          // 7,7%
+        Assert.Equal(0.251, r.PlatformFeePct, 3);  // Phí & thuế 25,1%
+        Assert.Equal(38_300, r.MaxAdsSpend, 6);    // Chi QC tối đa để hòa vốn
+        Assert.Equal(4.96, r.RoasBreakeven!.Value, 2);
+        Assert.Equal(177_300, r.BreakevenPrice);   // Giá hòa vốn
+        Assert.Equal(228_500, r.TargetPrice);      // Giá bán với lợi nhuận 15%
+        Assert.Equal(1, r.Structure.Sum(x => x.Share), 6);
+    }
+
+    [Fact]
+    public void FeeSim_DefaultsAndVoucherCap()
+    {
+        Assert.Equal(0.16, FeeSimulator.DefaultFixedPct("Sách và văn phòng phẩm", 0.11, 0.16));     // mức cao nhất
+        Assert.Equal(0.02, FeeSimulator.DefaultFixedPct("Điện thoại và máy tính bảng", 0.02, 0.15)); // điện thoại: mức thấp nhất
+        Assert.Equal(0, FeeSimulator.MarketDefaults("SHO", household: false).Tax);                   // công ty: không khấu trừ
+        var r = FeeSimulator.Run(new FeeSimInput(Price: 2_000_000, VoucherXtra: true, Roas: 0));
+        Assert.Equal(50_000, r.VoucherXtra, 6);
+    }
+
     [Theory]
     [InlineData("SKU nào sẽ bị lỗ?", "lỗ")]
     [InlineData("Nên ưu tiên bán sàn nào?", "thứ tự ưu tiên")]
