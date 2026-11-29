@@ -925,6 +925,17 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         Assert.Contains("/api/analysis/simulate", await c.GetStringAsync("/openapi/v1.json"));
         Assert.Contains("Platform-Shock AI", await c.GetStringAsync("/"));
         Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/app.js")).StatusCode);
+        // Mọi script cục bộ của index.html phải được phục vụ VÀ được Dockerfile copy vào image
+        var index = await c.GetStringAsync("/");
+        var scripts = System.Text.RegularExpressions.Regex.Matches(index, "<script src=\"([\\w.-]+\\.js)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Contains("admin.js", scripts);
+        var dockerfile = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../../Dockerfile"));
+        var copyLine = dockerfile.Split('\n').Single(l => l.StartsWith("COPY index.html"));
+        foreach (var s in scripts)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await c.GetAsync("/" + s)).StatusCode);
+            Assert.Contains(" " + s + " ", copyLine);
+        }
         // Không lộ file ngoài frontend (tài liệu, mã nguồn, cấu hình)
         Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/.gitignore")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/Backend/src/PlatformShock.Api/appsettings.json")).StatusCode);

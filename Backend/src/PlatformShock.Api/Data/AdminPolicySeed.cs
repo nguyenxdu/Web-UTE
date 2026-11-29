@@ -40,8 +40,8 @@ public static class AdminPolicySeed
         {
             Code = code, Platform = p, Group = group, Name = name, Effective = eff, Announced = eff.AddDays(-25), Status = status, Version = version,
             FeeType = feeType, Category = cat, OldValue = oldV, NewValue = newV, Text = text, SourceUrl = SeedData.OfficialSource(p), CreatedBy = "System Admin",
-            Confidence = 1, PublishedAt = status == AdminPolicyStatus.Published ? eff.AddDays(-20).ToDateTime(TimeOnly.MinValue) : null,
-            CreatedAt = eff.AddDays(-25).ToDateTime(TimeOnly.MinValue), UpdatedAt = eff.AddDays(-20).ToDateTime(TimeOnly.MinValue),
+            Confidence = 1, PublishedAt = status == AdminPolicyStatus.Published ? eff.AddDays(-20).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc) : null,
+            CreatedAt = eff.AddDays(-25).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), UpdatedAt = eff.AddDays(-20).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
             FileName = $"{code}.txt", File = System.Text.Encoding.UTF8.GetBytes(text),
         };
         var v1 = P("CS-SHO-2607", Shopee, PolicyGroups.Commission, "Phí cố định ngành Mỹ phẩm", D(1, 7, 2026), AdminPolicyStatus.Published, FeeTypes.Commission, "Vẻ đẹp", 0.08, 0.10,

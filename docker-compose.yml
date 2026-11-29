@@ -3,7 +3,8 @@
 #     docker compose up -d --build
 # Mở trình duyệt: http://localhost:8080
 # Không cần cấu hình gì thêm: JWT key tự sinh và lưu trong volume.
-# Tùy chọn (file .env hoặc biến môi trường): PORT, POSTGRES_PASSWORD, GOOGLE_CLIENT_ID, JWT_KEY
+# Tùy chọn (file .env hoặc biến môi trường): PORT, POSTGRES_PASSWORD, GOOGLE_CLIENT_ID, JWT_KEY,
+#   ADMIN_EMAIL, ADMIN_PASSWORD (tài khoản System Admin), RESET_DB_ON_UPGRADE
 # =====================================================================
 services:
   db:
@@ -38,6 +39,10 @@ services:
       ConnectionStrings__Default: Host=db;Port=5432;Database=platformshock;Username=platformshock;Password=${POSTGRES_PASSWORD:-platformshock}
       Auth__JwtKey: ${JWT_KEY:-}
       Auth__GoogleClientId: ${GOOGLE_CLIENT_ID:-}
+      Auth__AdminEmail: ${ADMIN_EMAIL:-admin@platformshock.ai}
+      Auth__AdminPassword: ${ADMIN_PASSWORD:-admin123}
+      # true = tự tạo lại database khi schema đổi (MẤT dữ liệu cũ). Mặc định false: dừng và báo lỗi.
+      Database__ResetOnSchemaChange: ${RESET_DB_ON_UPGRADE:-false}
     volumes:
       - appdata:/app/data          # chứa jwt.key tự sinh
     restart: unless-stopped

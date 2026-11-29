@@ -125,7 +125,7 @@ curl -H "Authorization: Bearer $TOKEN" -F "file=@du-lieu.csv" localhost:5080/api
 
 ```bash
 cd Backend
-dotnet test                                  # 42 test: unit + integration trên PostgreSQL thật
+dotnet test tests/PlatformShock.Tests        # 69 test: unit + integration (Postgres nếu có, không thì SQLite)
 # Test giao diện (cần app đang chạy + Microsoft Edge):
 dotnet test tests/PlatformShock.UiTests      # mặc định http://localhost:5080, đổi bằng PSAI_UI_URL
 ```

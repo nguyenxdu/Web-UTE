@@ -20,7 +20,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /app/publish .
 # Frontend (chỉ file html/js/css)
-COPY index.html flow.html app.js data.js styles.css /app/frontend/
+COPY index.html flow.html app.js data.js tools.js feesim.js admin.js styles.css /app/frontend/
 RUN mkdir -p /app/data && chown -R $APP_UID /app/data
 
 # ConnectionStrings__Default được truyền từ docker-compose (trỏ tới service "db")
