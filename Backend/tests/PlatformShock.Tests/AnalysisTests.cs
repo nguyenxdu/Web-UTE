@@ -186,6 +186,25 @@ public class AnalysisTests
         Assert.All(recs, r => Assert.True(r.Gain >= 0));   // phương án tốt nhất luôn ≥ giữ nguyên
     }
 
+    // Dashboard – tiêu chí phân loại trạng thái SKU (FixEssueWeb: Nguy cơ thua lỗ ưu tiên hơn mức %)
+    [Theory]
+    [InlineData(100, 85, SkuStatus.Strong)]   // −15% → Giảm mạnh
+    [InlineData(100, 90, SkuStatus.Strong)]   // −10% đúng ngưỡng → Giảm mạnh
+    [InlineData(100, 92, SkuStatus.Watch)]    // −8%  → Cần theo dõi
+    [InlineData(100, 95, SkuStatus.Watch)]    // −5%  → Cần theo dõi
+    [InlineData(100, 97, SkuStatus.Note)]     // −3%  → Lưu ý
+    [InlineData(100, 110, SkuStatus.Better)]  // tăng → Cải thiện
+    [InlineData(100, 0, SkuStatus.Loss)]      // LN = 0 → Nguy cơ thua lỗ
+    [InlineData(100, -5, SkuStatus.Loss)]
+    [InlineData(-20, 30, SkuStatus.Better)]
+    [InlineData(100, 100, SkuStatus.Same)]
+    public void SkuStatus_FollowsThresholds(double before, double after, string expected) =>
+        Assert.Equal(expected, SkuStatus.Classify(before, after).Status);
+
+    [Fact]
+    public void SkuStatus_ChangeRateFormula() =>
+        Assert.Equal(-0.112, SkuStatus.ChangeRate(58.56, 52.0), 3); // [(LN sau − LN trước) / LN trước]
+
     [Theory]
     [InlineData("SKU nào sẽ bị lỗ?", "lỗ")]
     [InlineData("Nên ưu tiên bán sàn nào?", "thứ tự ưu tiên")]

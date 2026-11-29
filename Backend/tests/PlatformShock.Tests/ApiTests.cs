@@ -1,3 +1,4 @@
+using PlatformShock.Api.Services.Analysis;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -446,6 +447,63 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         var weights = alloc.GetProperty("platforms").EnumerateArray().Sum(p => p.GetProperty("weight").GetDouble());
         Assert.Equal(1, weights, 6);
         Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/analysis/allocate?capacity=0")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Overview_FiltersKpisCostStructurePolicyImpactSkuStatus()
+    {
+        var c = await Demo();
+        var o = (await Json(await c.GetAsync("/api/analysis/overview?period=30d"))).GetProperty("overview");
+        var k = o.GetProperty("kpi");
+        double V(JsonElement e, string p) => e.GetProperty(p).GetDouble();
+        // Tổng chi phí = doanh thu − lợi nhuận; biên = LN / DT
+        Assert.Equal(V(k, "revenue") - V(k, "profit"), V(k, "totalCost"), 0);
+        Assert.Equal(V(k, "profit") / V(k, "revenue"), V(k, "margin"), 6);
+        Assert.True(V(k, "profitAfterPolicy") < V(k, "profit"));
+        Assert.Equal(JsonValueKind.Number, k.GetProperty("revenueChange").ValueKind); // so với kỳ trước từ lịch sử
+
+        // Kỳ 7 ngày = 7/30 tháng; 3 tháng = 3 lần
+        var w = (await Json(await c.GetAsync("/api/analysis/overview?period=7d"))).GetProperty("overview").GetProperty("kpi");
+        Assert.Equal(V(k, "revenue") * 7 / 30, V(w, "revenue"), 0);
+        var q = (await Json(await c.GetAsync("/api/analysis/overview?period=3m"))).GetProperty("overview");
+        Assert.Equal(V(k, "revenue") * 3, V(q.GetProperty("kpi"), "revenue"), 0);
+        Assert.Equal(3, q.GetProperty("timeline").GetProperty("months").GetArrayLength());
+        var cu = (await Json(await c.GetAsync("/api/analysis/overview?period=custom&from=2026-11-01&to=2026-11-15"))).GetProperty("overview");
+        Assert.Equal(15, cu.GetProperty("filter").GetProperty("days").GetDouble());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/analysis/overview?period=custom&from=2026-11-15&to=2026-11-01")).StatusCode);
+
+        // Lọc sàn / shop / ngành
+        var sho = (await Json(await c.GetAsync("/api/analysis/overview?platform=SHO"))).GetProperty("overview");
+        Assert.All(sho.GetProperty("skuPerformance").EnumerateArray(), r => Assert.Equal("SHO", r.GetProperty("platform").GetString()));
+        var shops = (await Json(await c.GetAsync("/api/company/shops"))).EnumerateArray().ToList();
+        var mall = shops.Single(s => s.GetProperty("code").GetString() == "ABC-SHO-002").GetProperty("id").GetInt32();
+        var one = (await Json(await c.GetAsync($"/api/analysis/overview?shops={mall}"))).GetProperty("overview");
+        Assert.Equal(5, one.GetProperty("kpi").GetProperty("totalSkus").GetInt32());
+        Assert.All(one.GetProperty("skuPerformance").EnumerateArray(), r => Assert.Equal("ABC-SHO-002", r.GetProperty("shops")[0].GetProperty("code").GetString()));
+        var nga = (await Json(await c.GetAsync("/api/analysis/overview?industry=NGA"))).GetProperty("overview");
+        Assert.All(nga.GetProperty("skuPerformance").EnumerateArray(), r => Assert.Equal("NGA", r.GetProperty("industry").GetString()));
+
+        // Cơ cấu chi phí: tỷ trọng cộng lại = 1, khoản lớn nhất được chỉ rõ
+        var cs = o.GetProperty("costStructure");
+        Assert.Equal(1, cs.GetProperty("items").EnumerateArray().Sum(x => x.GetProperty("share").GetDouble()), 6);
+        Assert.Equal("Giá vốn hàng bán", cs.GetProperty("largest").GetString());
+
+        // Tác động chính sách: Shopee & TikTok có thay đổi, kèm shop/SKU bị ảnh hưởng
+        var imp = o.GetProperty("policyImpact").EnumerateArray().ToList();
+        Assert.Equal(["SHO", "TTK"], imp.Select(x => x.GetProperty("platform").GetString()!).ToArray());
+        Assert.Contains("ABC-SHO-002", imp[0].GetProperty("affectedShops").EnumerateArray().Select(x => x.GetString()));
+        Assert.True(V(imp[0], "feesAfter") > V(imp[0], "feesBefore"));
+
+        // Bảng SKU: sắp theo mức ưu tiên (thua lỗ → giảm mạnh → ...), trạng thái đúng ngưỡng
+        var rows = o.GetProperty("skuPerformance").EnumerateArray().ToList();
+        Assert.Equal(rows.Select(r => r.GetProperty("priority").GetInt32()).Order().ToArray(), rows.Select(r => r.GetProperty("priority").GetInt32()).ToArray());
+        foreach (var r in rows)
+        {
+            var (st, _, _) = SkuStatus.Classify(V(r, "profit"), V(r, "profitAfter"));
+            Assert.Equal(st, r.GetProperty("status").GetString());
+        }
+        // Danh sách chính sách mới nhất có link nguồn chính thức
+        Assert.All(o.GetProperty("latestPolicies").EnumerateArray(), p => Assert.StartsWith("https://", p.GetProperty("sourceUrl").GetString()));
     }
 
     // ---------------- Giai đoạn 3: chính sách ----------------

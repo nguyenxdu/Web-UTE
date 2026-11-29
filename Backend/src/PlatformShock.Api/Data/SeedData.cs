@@ -16,6 +16,14 @@ public static class SeedData
 
     static DateOnly D(int d, int m, int y) => new(y, m, d);
 
+    /// <summary>Trang thông báo chính sách chính thức cho người bán của từng sàn.</summary>
+    public static string OfficialSource(string platform) => platform switch
+    {
+        Shopee => "https://banhang.shopee.vn/edu/",
+        TikTok => "https://seller-vn.tiktok.com/university/",
+        _ => "https://sellercenter.lazada.vn/",
+    };
+
     static FeeSet Fee(double nga, double ngb, double payment, double service, double fixedFee, double other = 0.10) => new()
     {
         Commission = new() { ["NGA"] = nga, ["NGB"] = ngb, ["*"] = other },
@@ -72,6 +80,7 @@ public static class SeedData
         {
             CompanyId = c.Id, Code = code, Platform = p, Title = title, Group = group, Industries = ind,
             Effective = eff, Status = st, Change = change, FeeType = feeType, Industry = industry, OldValue = oldV, NewValue = newV,
+            SourceUrl = OfficialSource(p), Announced = eff.AddDays(-25),
         };
         db.PolicyDocs.AddRange(
             Doc("P-SHO-2611", Shopee, "Điều chỉnh phí cố định ngành Mỹ phẩm & Thời trang", PolicyGroups.Commission, "NGA, NGB", D(1, 12, 2026), PolicyStatus.Upcoming, "Mỹ phẩm 10% → 13%, Thời trang 10% → 12%", FeeTypes.Commission),

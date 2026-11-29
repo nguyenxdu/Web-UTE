@@ -83,6 +83,7 @@ const ui = {
   polPlats: ['SHO', 'TTK', 'LAZ'], polGroups: POLICY_GROUPS.slice(0, 3), polInd: null, polPrice: 200000, polTab: 'compare', polDoc: null,
   simSku: null, simPlat: 'SHO', simPick: null, elastic: -1.3, wi: { price: 0, voucher: 0, ads: 0, fee: 0 },
   adsBudget: 60000000, promoBudget: 30000000, capacity: 400,
+  dPeriod: '30d', dFrom: '', dTo: '', dPlat: 'ALL', dShops: [], dInd: 'ALL', dChart: 'revenue', dSkuAll: false,
   reportTab: 'recs', histTab: 'policy', skuQ: '', skuInd: 'ALL', skuPlat: 'ALL', skuShop: 'ALL', skuMode: 'catalog', profitTab: 'impact', upload: null, coEdit: null,
 };
 let D = {};
@@ -460,6 +461,16 @@ const A = {
     return 'Đã bỏ liên kết';
   }),
 
+  // --- Dashboard: bộ lọc ---
+  dPeriod(v) {
+    ui.dPeriod = v;
+    if (v === 'custom' && !ui.dFrom) { const t = new Date(); ui.dTo = t.toISOString().slice(0, 10); t.setDate(t.getDate() - 29); ui.dFrom = t.toISOString().slice(0, 10); }
+    rerender();
+  },
+  dPlat(v) { ui.dPlat = v; ui.dShops = ui.dShops.filter(id => v === 'ALL' || (SES.co.shops.find(s => s.id === id) || {}).platform === v); rerender(); },
+  dShop(id, on) { ui.dShops = ui.dShops.filter(x => x !== id); if (on) ui.dShops.push(id); },
+  dShopsClear() { ui.dShops = []; rerender(); },
+
   // --- Bộ lọc / trạng thái giao diện ---
   set(k, v) { ui[k] = v; rerender(); },
   setNum(k, v) { ui[k] = +v || 0; rerender(); },
@@ -761,46 +772,125 @@ function kpi(icon, label, val, sub, tone) {
   return `<div class="card kpi"><div class="k-label"><span class="k-ico" ${tone ? `style="background:var(--${tone}-bg);color:var(--${tone})"` : ''}>${ic(icon)}</span>${label}</div><div class="k-val">${val}</div><div class="k-sub">${sub}</div></div>`;
 }
 if (window.Chart) { Chart.defaults.font.family = 'Inter'; Chart.defaults.color = '#64748b'; }
-function mkChart(id, cfg) { const el = document.getElementById(id); if (el && window.Chart) charts.push(new Chart(el, cfg)); }
+// Chart.js ghi giá trị mặc định (VD offset trục x) vào object options → sao chép để các biểu đồ không ảnh hưởng nhau
+function mkChart(id, cfg) {
+  const el = document.getElementById(id);
+  if (el && window.Chart) charts.push(new Chart(el, Object.assign({}, cfg, { options: JSON.parse(JSON.stringify(cfg.options || {})) })));
+}
 const colors = PKEYS.map(p => PLATFORMS[p].color);
 const baseOpts = { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } } }, scales: { x: { grid: { display: false } }, y: { grid: { color: '#f1f0f7' }, beginAtZero: true } } };
 const groupBadge = g => `<span class="badge ${g === 'Lãi cao' ? 'ok' : g === 'Lãi thấp' ? 'warn' : 'bad'}">${esc(g)}</span>`;
 
-LOAD.dashboard = async () => { D.dash = await api('/api/analysis/dashboard'); };
+// Dashboard tổng quan: bộ lọc → KPI → biểu đồ → cơ cấu chi phí → tác động chính sách → bảng SKU → chính sách mới nhất
+const PERIODS = { '7d': '7 ngày', '30d': '30 ngày', '3m': '3 tháng', '6m': '6 tháng', custom: 'Tùy chỉnh' };
+function dashQuery() {
+  const p = new URLSearchParams({ period: ui.dPeriod });
+  if (ui.dPeriod === 'custom') { p.set('from', ui.dFrom); p.set('to', ui.dTo); }
+  if (ui.dPlat !== 'ALL') p.set('platform', ui.dPlat);
+  if (ui.dShops.length) p.set('shops', ui.dShops.join(','));
+  if (ui.dInd !== 'ALL') p.set('industry', ui.dInd);
+  return p.toString();
+}
+LOAD.dashboard = async () => {
+  const shopIds = SES.co.shops.map(s => s.id);
+  ui.dShops = ui.dShops.filter(id => shopIds.includes(id));
+  const [o, d] = await Promise.all([api('/api/analysis/overview?' + dashQuery()), api('/api/analysis/dashboard')]);
+  D.ov = o; D.dash = d;
+};
+/** Badge thay đổi so với kỳ trước. goodUp = tăng là tốt (doanh thu, LN); false với chi phí. */
+function chg(v, goodUp = true, label = 'so với kỳ trước', pp = false) {
+  if (v == null || !isFinite(v)) return '<span class="muted">chưa có dữ liệu kỳ trước</span>';
+  const good = v === 0 ? null : (v > 0) === goodUp;
+  const txt = pp ? (Math.abs(v) * 100).toFixed(1).replace('.', ',') + ' điểm %' : pct(Math.abs(v));
+  return `<span class="${good == null ? 'muted' : good ? 'pos' : 'neg'}">${v > 0 ? '▲' : v < 0 ? '▼' : '='} ${txt}</span> <span class="muted">${label}</span>`;
+}
+function dashFilters() {
+  const shops = SES.co.shops.filter(s => ui.dPlat === 'ALL' || s.platform === ui.dPlat);
+  const chosen = SES.co.shops.filter(s => ui.dShops.includes(s.id));
+  return `<section class="card filters"><div class="grid g5">
+    <div class="field"><label for="d-period">${ic('calendar')} Thời gian</label><select class="input" id="d-period" onchange="A.dPeriod(this.value)">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${ui.dPeriod === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      ${ui.dPeriod === 'custom' ? `<div class="row" style="gap:6px;margin-top:6px"><input class="input input-sm" type="date" aria-label="Từ ngày" value="${ui.dFrom}" onchange="A.set('dFrom',this.value)"><span class="muted">→</span><input class="input input-sm" type="date" aria-label="Đến ngày" value="${ui.dTo}" onchange="A.set('dTo',this.value)"></div>` : ''}</div>
+    <div class="field"><label for="d-plat">${ic('store')} Sàn thương mại điện tử</label><select class="input" id="d-plat" onchange="A.dPlat(this.value)"><option value="ALL">Tất cả sàn</option>${PKEYS.map(p => `<option value="${p}" ${ui.dPlat === p ? 'selected' : ''}>${pname(p)}</option>`).join('')}</select></div>
+    <div class="field"><label>${ic('shopping-bag')} Gian hàng</label><details class="ms" id="d-shops"><summary><span>${chosen.length ? esc(chosen.map(s => s.code).join(', ')) : 'Tất cả shop'}</span>${ic('chevron-down')}</summary>
+      <div class="ms-pop">${shops.map(s => `<label><input type="checkbox" ${ui.dShops.includes(s.id) ? 'checked' : ''} onchange="A.dShop(${s.id},this.checked)">${esc(s.code)} · ${esc(s.name)}</label>`).join('') || '<div class="xs muted" style="padding:8px">Không có shop</div>'}
+        <div class="row" style="padding:6px;justify-content:space-between"><button class="btn btn-ghost btn-sm" onclick="A.dShopsClear()">Bỏ chọn</button><button class="btn btn-primary btn-sm" onclick="rerender()">Áp dụng</button></div></div></details></div>
+    <div class="field"><label for="d-ind">${ic('tags')} Ngành hàng</label><select class="input" id="d-ind" onchange="A.set('dInd',this.value)"><option value="ALL">Tất cả ngành hàng</option>${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${ui.dInd === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+    <div class="small muted" style="align-self:end">${ic('database')} ${esc(D.dash.dataFile || '—')}${D.dash.simulatedData ? ' · <span class="badge">Dữ liệu mô phỏng</span>' : ''}<div class="xs">${esc(D.ov.overview.basis)}</div></div>
+  </div></section>`;
+}
 VIEWS.dashboard = () => {
-  const d = D.dash, k = d.kpi;
-  if (!k.totalSkus) return emptyData();
-  const g = k.revenueGrowth;
-  return `
-  <div class="hint">${ic('database')}<span>Dữ liệu: <b>${esc(d.dataFile || '—')}</b> · Baseline tháng gần nhất${d.simulatedData ? ' · <span class="badge">Dữ liệu mô phỏng</span>' : ''}</span></div>
-  <div class="grid g4">
-    ${kpi('banknote', 'Doanh thu tháng', fmtM(k.revenue), g == null ? '<span class="muted">chưa có lịch sử</span>' : `<span class="${g >= 0 ? 'pos' : 'neg'}">${g >= 0 ? '▲' : '▼'} ${pct(Math.abs(g))}</span> <span class="muted">so với tháng trước</span>`)}
-    ${kpi('piggy-bank', 'Lợi nhuận ròng', fmtM(k.profit), `<span class="muted">Biên LN</span> <b>${pct(k.margin)}</b>`)}
-    ${kpi('trending-down', 'LN sau chính sách mới', fmtM(k.profitAfterPolicy), `<span class="neg">▼ ${fmtM(k.profitDrop)}/tháng</span>`, 'bad')}
-    ${kpi('alert-triangle', 'SKU bị ảnh hưởng', `${k.affectedSkus}/${k.totalSkus}`, `<span class="neg">${k.losingPairs} cặp SKU–sàn đang lỗ</span>`, 'warn')}
+  const o = D.ov.overview, k = o.kpi;
+  if (!D.dash.kpi.totalSkus) return emptyData();
+  const cs = o.costStructure, maxShare = cs.items.length ? cs.items[0].share : 0;
+  const rows = ui.dSkuAll ? o.skuPerformance : o.skuPerformance.slice(0, 8);
+  const shopsOf = r => r.shops.length ? r.shops.map(s => esc(s.name)).join(', ') : '<span class="muted">chưa phân bổ shop</span>';
+  return `${dashFilters()}
+  <div class="grid g6">
+    ${kpi('banknote', 'Tổng doanh thu', fmtM(k.revenue), chg(k.revenueChange))}
+    ${kpi('wallet', 'Tổng chi phí', fmtM(k.totalCost), chg(k.totalCostChange, false))}
+    ${kpi('piggy-bank', 'Lợi nhuận ròng', fmtM(k.profit), chg(k.profitChange))}
+    ${kpi('percent', 'Biên lợi nhuận', pct(k.margin), chg(k.marginChange, true, 'so với kỳ trước', true))}
+    ${kpi('receipt', 'Tổng phí sàn', fmtM(k.platformFees), chg(k.platformFeesChange, false, 'khi áp dụng phí mới'), 'warn')}
+    ${kpi('trending-down', 'LN sau chính sách mới', fmtM(k.profitAfterPolicy), chg(k.profitAfterPolicyChange, true, 'so với hiện tại'), 'bad')}
   </div>
   <div class="grid g2">
-    <section class="card"><div class="card-h"><div class="title">${ic('line-chart')}<h2>Lợi nhuận ${d.history.months.length} tháng theo sàn</h2></div><span class="small muted">triệu đồng</span></div><div class="chart-box">${d.history.months.length ? '<canvas id="c-line"></canvas>' : '<div class="empty">Chưa có dữ liệu lịch sử</div>'}</div></section>
-    <section class="card"><div class="card-h"><div class="title">${ic('bar-chart-3')}<h2>Doanh thu & lợi nhuận theo sàn</h2></div><span class="small muted">tháng này</span></div><div class="chart-box"><canvas id="c-bar"></canvas></div></section>
+    <section class="card"><div class="card-h"><div class="title">${ic('line-chart')}<h2>Doanh thu & lợi nhuận theo thời gian</h2></div>
+      <div class="tabs"><button class="${ui.dChart === 'revenue' ? 'on' : ''}" onclick="A.set('dChart','revenue')">Doanh thu</button><button class="${ui.dChart === 'profit' ? 'on' : ''}" onclick="A.set('dChart','profit')">Lợi nhuận</button></div></div>
+      <div class="chart-box">${o.timeline.months.length ? '<canvas id="c-line"></canvas>' : '<div class="empty">Chưa có dữ liệu lịch sử</div>'}</div>
+      <p class="xs muted">Theo dõi xu hướng; doanh thu tăng nhưng lợi nhuận giảm là dấu hiệu chi phí (quảng cáo, phí sàn…) tăng nhanh.</p></section>
+    <section class="card"><div class="card-h"><div class="title">${ic('bar-chart-3')}<h2>Doanh thu & lợi nhuận theo sàn</h2></div><span class="small muted">triệu đồng · ${PERIODS[ui.dPeriod].toLowerCase()}</span></div>
+      <div class="chart-box"><canvas id="c-bar"></canvas></div>
+      <p class="xs muted">${o.byPlatform.filter(x => x.revenue > 0).map(x => `${pname(x.platform)}: biên ${pct(x.margin)}`).join(' · ')}</p></section>
   </div>
   <div class="grid g2">
-    <section class="card"><div class="card-h"><div class="title">${ic('trophy')}<h2>Hiệu quả SKU</h2></div><a class="btn btn-ghost btn-sm" href="#/profit">Xem chi tiết ${ic('arrow-right')}</a></div>
-      <div class="table-wrap"><table class="t"><tr><th>SKU</th><th class="num">Doanh thu</th><th class="num">Lợi nhuận</th><th class="num">Biên</th><th>Nhóm</th></tr>
-      ${d.skuPerformance.map(x => `<tr><td><div class="bold small">${esc(x.name)}</div><div class="xs muted">${esc(x.sku)}</div></td><td class="num">${fmtM(x.revenue)}</td><td class="num ${x.profit < 0 ? 'neg' : ''}">${fmtM(x.profit)}</td><td class="num">${pct(x.margin)}</td><td>${groupBadge(x.group)}</td></tr>`).join('')}
-      </table></div></section>
-    <div class="stack">
-      <section class="card"><div class="card-h"><div class="title">${ic('pie-chart')}<h2>Tỷ trọng doanh thu</h2></div></div><div class="chart-box sm"><canvas id="c-pie"></canvas></div></section>
-      <section class="ai-box"><div class="ai-h">${ic('sparkles')} AI tóm tắt</div><ul class="small">${d.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
-        <div class="row wrap" style="margin-top:14px"><a class="btn btn-primary btn-sm" href="#/profit">Xem tác động SKU</a><a class="btn btn-ghost btn-sm" href="#/simulate">Mô phỏng chiến lược</a></div></section>
-    </div>
+    <section class="card"><div class="card-h"><div class="title">${ic('pie-chart')}<h2>Cơ cấu chi phí kinh doanh</h2></div><span class="small muted">Tổng ${fmtM(cs.total)}</span></div>
+      ${cs.largest ? `<div class="hint bad" style="margin-bottom:12px">${ic('alert-triangle')}<span>Khoản chiếm tỷ trọng lớn nhất: <b>${esc(cs.largest)}</b> (${pct(maxShare)} tổng chi phí).</span></div>` : ''}
+      <div class="grid" style="grid-template-columns:minmax(160px,220px) 1fr;align-items:center"><div class="chart-box sm"><canvas id="c-cost"></canvas></div>
+        <div class="stack-sm small">${cs.items.map((x, i) => `<div class="row between ${i === 0 ? 'cost-top' : ''}"><span class="row" style="gap:8px"><i class="dot" style="background:${COST_COLORS[i % COST_COLORS.length]}"></i>${esc(x.label)}</span><span><b>${pct(x.share)}</b> <span class="muted">${fmtM(x.value)}</span></span></div>`).join('')}</div></div></section>
+    <section class="card"><div class="card-h"><div class="title">${ic('shield-alert')}<h2>Tác động từ chính sách mới</h2></div><a class="btn btn-ghost btn-sm" href="#/policy">Xem chi tiết ${ic('arrow-right')}</a></div>
+      <div class="stack">${o.policyImpact.map(x => { const d = x.profitAfter - x.profitBefore; return `<div class="impact">
+        <div class="row between wrap">${plat(x.platform)}<span class="badge warn">Hiệu lực ${fdate(x.effective)}</span></div>
+        <ul class="small" style="margin:6px 0;padding-left:18px">${x.policies.map(p => `<li><b>${esc(p.title)}</b> <span class="muted">(${esc(p.change)})</span></li>`).join('')}</ul>
+        <div class="xs muted">Gian hàng bị ảnh hưởng: ${x.affectedShops.length ? x.affectedShops.map(c => `<span class="chip-code">${esc(c)}</span>`).join(' ') : '—'} · <b>${x.affectedSkus}</b> SKU</div>
+        <div class="grid g3" style="margin-top:8px">
+          <div><div class="xs muted">Phí sàn</div><b>${fmtM(x.feesBefore)}</b> → <b class="neg">${fmtM(x.feesAfter)}</b></div>
+          <div><div class="xs muted">Lợi nhuận dự kiến</div><b>${fmtM(x.profitBefore)}</b> → <b>${fmtM(x.profitAfter)}</b></div>
+          <div><div class="xs muted">Chênh lệch</div><b class="${d < 0 ? 'neg' : 'pos'}">${d < 0 ? '▼' : '▲'} ${fmtM(Math.abs(d))}</b></div></div></div>`; }).join('') || '<div class="empty">Không có thay đổi chính sách sắp hiệu lực với bộ lọc hiện tại</div>'}</div></section>
+  </div>
+  <section class="card"><div class="card-h"><div class="title">${ic('alert-triangle')}<div><h2>Top SKU cần chú ý</h2><p class="small muted">Sắp xếp theo mức ưu tiên: Nguy cơ thua lỗ → Giảm mạnh → Cần theo dõi → Lưu ý, sau đó theo mức giảm lợi nhuận.</p></div></div>
+      <details class="small"><summary class="muted" style="cursor:pointer">Tiêu chí trạng thái</summary><div class="xs" style="max-width:420px;margin-top:6px">Giảm mạnh: LN dự kiến giảm ≥10% · Cần theo dõi: giảm 5–&lt;10% · Lưu ý: giảm &lt;5% · Nguy cơ thua lỗ: LN dự kiến ≤ 0 (ưu tiên cao nhất) · Cải thiện: LN tăng.<br>Mức thay đổi LN = (LN sau chính sách − LN trước) / LN trước × 100%.</div></details></div>
+    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Sàn / Shop</th><th class="num">Doanh thu</th><th class="num">Tổng chi phí</th><th class="num">Lợi nhuận</th><th class="num">Biên LN</th><th class="num">Thay đổi LN</th><th>Trạng thái</th></tr>
+    ${rows.map(r => `<tr><td><div class="bold small">${esc(r.name)}</div><div class="xs muted">${esc(r.sku)}</div></td><td>${plat(r.platform)}<div class="xs muted">${shopsOf(r)}</div></td>
+      <td class="num">${fmtM(r.revenue)}</td><td class="num">${fmtM(r.totalCost)}</td><td class="num ${r.profit < 0 ? 'neg' : ''}">${fmtM(r.profit)}</td><td class="num">${pct(r.margin)}</td>
+      <td class="num ${r.change < 0 ? 'neg' : r.change > 0 ? 'pos' : ''}">${r.change > 0 ? '+' : ''}${pct(r.change)}</td>
+      <td><span class="badge ${r.tone}">${esc(r.status)}</span>${r.reasons.length ? `<div class="xs muted" style="margin-top:2px">${esc(r.reasons.join(' · '))}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Không có SKU theo bộ lọc</td></tr>'}
+    </table></div>
+    ${o.skuPerformance.length > 8 ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn btn-ghost btn-sm" onclick="A.set('dSkuAll',${!ui.dSkuAll})">${ui.dSkuAll ? 'Thu gọn' : `Xem tất cả (${o.skuPerformance.length})`}</button></div>` : ''}
+    <p class="xs muted" style="margin-top:8px">Tổng chi phí = giá vốn + phí sàn + quảng cáo + khuyến mãi + đóng gói/vận chuyển · Lợi nhuận = doanh thu − tổng chi phí · Biên LN = LN / doanh thu.</p></section>
+  <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(280px,1fr);align-items:start" id="dash-bottom">
+    <section class="card"><div class="card-h"><div class="title">${ic('megaphone')}<h2>Danh sách chính sách mới nhất</h2></div><a class="btn btn-ghost btn-sm" href="#/policy">Policy Hub ${ic('arrow-right')}</a></div>
+      <div class="table-wrap"><table class="t"><tr><th>Chính sách</th><th>Sàn</th><th>Cập nhật</th><th>Hiệu lực</th><th>Trạng thái</th><th>Nguồn</th></tr>
+      ${o.latestPolicies.map(p => { const st = POL_ST[p.status] || POL_ST.active; return `<tr><td><div class="small bold">${esc(p.title)}</div><div class="xs muted">${esc(p.change)}</div></td><td>${plat(p.platform)}</td><td class="small nowrap">${fdate(p.updated)}</td><td class="small nowrap">${fdate(p.effective)}</td><td><span class="badge ${st[0]}">${st[1]}</span></td>
+        <td>${p.sourceUrl ? `<a class="icon-btn" href="${esc(p.sourceUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Nguồn chính thức ${esc(p.code)}">${ic('external-link')}</a>` : '—'}</td></tr>`; }).join('')}</table></div></section>
+    <section class="ai-box"><div class="ai-h">${ic('sparkles')} AI tóm tắt</div><ul class="small">${D.dash.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
+      <div class="row wrap" style="margin-top:14px"><a class="btn btn-primary btn-sm" href="#/profit">Xem tác động SKU</a><a class="btn btn-ghost btn-sm" href="#/simulate">Mô phỏng chiến lược</a></div></section>
   </div>`;
 };
+const COST_COLORS = ['#6d28d9', '#a78bfa', '#f59e0b', '#fb7185', '#10b981', '#38bdf8', '#94a3b8', '#c4b5fd'];
 AFTER.dashboard = () => {
-  const d = D.dash; if (!d || !d.kpi.totalSkus) return;
-  const bp = p => d.byPlatform.find(x => x.platform === p);
-  mkChart('c-line', { type: 'line', data: { labels: d.history.months, datasets: PKEYS.map((p, i) => ({ label: PLATFORMS[p].name, data: d.history.profit[p], borderColor: colors[i], backgroundColor: colors[i], tension: .35, pointRadius: 3 })) }, options: baseOpts });
-  mkChart('c-bar', { type: 'bar', data: { labels: PKEYS.map(pname), datasets: [{ label: 'Doanh thu (tr)', data: PKEYS.map(p => bp(p).revenue / 1e6), backgroundColor: '#ddd6fe', borderRadius: 8 }, { label: 'Lợi nhuận (tr)', data: PKEYS.map(p => bp(p).profit / 1e6), backgroundColor: '#6d28d9', borderRadius: 8 }] }, options: baseOpts });
-  mkChart('c-pie', { type: 'doughnut', data: { labels: PKEYS.map(pname), datasets: [{ data: PKEYS.map(p => bp(p).revenue), backgroundColor: colors, borderWidth: 0 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '68%', plugins: { legend: { position: 'right', labels: { usePointStyle: true, boxWidth: 8 } } } } });
+  if (!D.ov || !D.dash.kpi.totalSkus) return;
+  const o = D.ov.overview, t = o.timeline, rev = ui.dChart === 'revenue';
+  mkChart('c-line', { type: 'line', data: { labels: t.months, datasets: [
+    { label: 'Doanh thu (tr)', data: t.revenue.map(v => v / 1e6), borderColor: '#6d28d9', backgroundColor: 'rgba(109,40,217,.08)', fill: rev, tension: .35, borderWidth: rev ? 3 : 1.5, pointRadius: 3 },
+    { label: 'Lợi nhuận (tr)', data: t.profit.map(v => v / 1e6), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,.08)', fill: !rev, tension: .35, borderWidth: rev ? 1.5 : 3, pointRadius: 3 },
+  ] }, options: baseOpts });
+  mkChart('c-bar', { type: 'bar', data: { labels: PKEYS.map(pname), datasets: [
+    { label: 'Doanh thu (tr)', data: PKEYS.map(p => o.byPlatform.find(x => x.platform === p).revenue / 1e6), backgroundColor: '#c4b5fd', borderRadius: 8 },
+    { label: 'Lợi nhuận (tr)', data: PKEYS.map(p => o.byPlatform.find(x => x.platform === p).profit / 1e6), backgroundColor: '#6d28d9', borderRadius: 8 },
+  ] }, options: baseOpts });
+  const cs = o.costStructure;
+  mkChart('c-cost', { type: 'doughnut', data: { labels: cs.items.map(x => x.label), datasets: [{ data: cs.items.map(x => x.value), backgroundColor: cs.items.map((_, i) => COST_COLORS[i % COST_COLORS.length]), borderWidth: cs.items.map((_, i) => i === 0 ? 4 : 0), borderColor: '#dc2626', offset: cs.items.map((_, i) => i === 0 ? 10 : 0) }] },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { display: false } } } });
 };
 
 // ---------- Modal ----------

@@ -24,15 +24,15 @@ Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ l
 - [x] **OB-8** Bước 4 – Hoàn tất.
 
 ## 2. NỘI DUNG 2 – Tổng quan (Dashboard người bán)
-- [ ] **DB-1** Bộ lọc: **Thời gian** (7 ngày, 30 ngày, 3 tháng, 6 tháng, tùy chỉnh), **Sàn** (tất cả / từng sàn), **Gian hàng** (chọn một hoặc nhiều shop), **Ngành hàng**.
-- [ ] **DB-2** KPI cards: Tổng doanh thu, Tổng chi phí, Lợi nhuận ròng, Biên lợi nhuận, Tổng phí sàn, Lợi nhuận sau chính sách mới – kèm % tăng/giảm so với kỳ trước.
-- [ ] **DB-3** Biểu đồ doanh thu & lợi nhuận theo thời gian.
-- [ ] **DB-4** Biểu đồ so sánh doanh thu & lợi nhuận theo sàn.
-- [ ] **DB-5** Biểu đồ cơ cấu chi phí – **làm nổi bật khoản mục chiếm tỷ trọng lớn nhất**.
-- [ ] **DB-6** Khu vực tác động chính sách: chính sách vừa cập nhật, sàn, ngày hiệu lực, gian hàng & sản phẩm bị ảnh hưởng, mức thay đổi chi phí & lợi nhuận dự kiến.
-- [ ] **DB-7** Bảng hiệu suất SKU: SKU (tên + mã), Sàn/Shop, Doanh thu, Tổng chi phí, Lợi nhuận, Biên LN, Mức thay đổi LN, Trạng thái.
-- [ ] **DB-8** Trạng thái SKU: Giảm mạnh (giảm ≥10%) / Cần theo dõi (5–<10%) / Lưu ý (<5%) / **Nguy cơ thua lỗ** (LN ≤ 0, ưu tiên cao nhất) / Cải thiện (LN tăng); công thức Mức thay đổi LN = (LN sau − LN trước) / LN trước × 100%.
-- [ ] **DB-9** Danh sách chính sách mới nhất: tên, nền tảng, ngày cập nhật, ngày hiệu lực, trạng thái, đường dẫn nguồn chính thức; link sang Policy Hub.
+- [x] **DB-1** Bộ lọc: **Thời gian** (7 ngày, 30 ngày, 3 tháng, 6 tháng, tùy chỉnh), **Sàn** (tất cả / từng sàn), **Gian hàng** (chọn một hoặc nhiều shop), **Ngành hàng**.
+- [x] **DB-2** KPI cards: Tổng doanh thu, Tổng chi phí, Lợi nhuận ròng, Biên lợi nhuận, Tổng phí sàn, Lợi nhuận sau chính sách mới – kèm % tăng/giảm so với kỳ trước.
+- [x] **DB-3** Biểu đồ doanh thu & lợi nhuận theo thời gian.
+- [x] **DB-4** Biểu đồ so sánh doanh thu & lợi nhuận theo sàn.
+- [x] **DB-5** Biểu đồ cơ cấu chi phí – **làm nổi bật khoản mục chiếm tỷ trọng lớn nhất**.
+- [x] **DB-6** Khu vực tác động chính sách: chính sách vừa cập nhật, sàn, ngày hiệu lực, gian hàng & sản phẩm bị ảnh hưởng, mức thay đổi chi phí & lợi nhuận dự kiến.
+- [x] **DB-7** Bảng hiệu suất SKU: SKU (tên + mã), Sàn/Shop, Doanh thu, Tổng chi phí, Lợi nhuận, Biên LN, Mức thay đổi LN, Trạng thái.
+- [x] **DB-8** Trạng thái SKU: Giảm mạnh (giảm ≥10%) / Cần theo dõi (5–<10%) / Lưu ý (<5%) / **Nguy cơ thua lỗ** (LN ≤ 0, ưu tiên cao nhất) / Cải thiện (LN tăng); công thức Mức thay đổi LN = (LN sau − LN trước) / LN trước × 100%.
+- [x] **DB-9** Danh sách chính sách mới nhất: tên, nền tảng, ngày cập nhật, ngày hiệu lực, trạng thái, đường dẫn nguồn chính thức; link sang Policy Hub.
 
 ## 3. NỘI DUNG 3 – Trang quản lý doanh nghiệp
 - [x] **BIZ-1** Thông tin doanh nghiệp **mặc định khóa chỉnh sửa**; nút **“Chỉnh sửa thông tin”** → **nhập lại mật khẩu** để xác thực → mới được cập nhật.

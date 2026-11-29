@@ -191,6 +191,7 @@ public class PolicyDoc
     public double? OldValue { get; set; }
     public double? NewValue { get; set; }
     public string? SourceText { get; set; }       // nội dung gốc để đối chiếu
+    public string? SourceUrl { get; set; }        // đường dẫn thông báo chính thức của sàn
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

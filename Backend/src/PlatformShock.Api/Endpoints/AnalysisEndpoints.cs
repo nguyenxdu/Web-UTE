@@ -84,6 +84,28 @@ public static class AnalysisEndpoints
             });
         });
 
+        // Nội dung 2 – Dashboard tổng quan có bộ lọc thời gian / sàn / gian hàng / ngành
+        // VD /api/analysis/overview?period=3m&platform=SHO&shops=3,4&industry=NGB  (period: 7d|30d|3m|6m|custom&from=&to=)
+        g.MapGet("/overview", async (string? period, DateOnly? from, DateOnly? to, string? platform, string? shops, string? industry, double? marginAlert,
+            ClaimsPrincipal u, AppDbContext db) =>
+        {
+            var cid = u.CompanyId();
+            if (period == "custom" && (from is null || to is null || to < from))
+                return Results.Problem("Khoảng thời gian tùy chỉnh không hợp lệ (cần từ ngày ≤ đến ngày).", statusCode: 400);
+            var ids = (shops ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var v) ? v : -1).Where(v => v > 0).ToList();
+            var filter = new OverviewFilter(period ?? "30d", from, to, platform, ids, industry, marginAlert is > 0 and < 1 ? marginAlert.Value : 0.10);
+            var pf = await Portfolio.LoadAsync(db, cid);
+            var company = await db.Companies.AsNoTracking().FirstAsync(x => x.Id == cid);
+            var shopList = await db.Shops.AsNoTracking().Where(s => s.CompanyId == cid).ToListAsync();
+            var listing = await db.ShopSkus.AsNoTracking().Where(s => s.CompanyId == cid).ToListAsync();
+            var stats = await db.MonthlyStats.AsNoTracking().Where(m => m.CompanyId == cid).ToListAsync();
+            return Results.Ok(new
+            {
+                dataFile = company.DataFile, simulatedData = company.DataFile == SeedData.SampleFileName,
+                overview = Overview.Build(pf, shopList, company.Code, listing, stats, filter),
+            });
+        });
+
         // B9 – TN2: bảng tác động chính sách tới từng SKU trên từng sàn
         g.MapGet("/impact", async (string? platform, string? industry, string? sort, ClaimsPrincipal u, AppDbContext db) =>
         {

@@ -67,6 +67,7 @@ public sealed class PolicyService(AppDbContext db, TimeProvider clock)
             Group = FeeTypes.GroupOf(req.FeeType), Industries = req.Industry ?? "Tất cả", Change = change,
             Effective = req.Effective, Announced = Today, Status = PolicyStatus.Upcoming,
             FeeType = req.FeeType, Industry = req.Industry, OldValue = old, NewValue = req.NewValue, SourceText = req.SourceText,
+            SourceUrl = Data.SeedData.OfficialSource(req.Platform),
         };
         db.PolicyDocs.Add(doc);
         db.Log(companyId, $"Cập nhật chính sách {Platforms.Names[req.Platform]}: {doc.Title} ({change})");

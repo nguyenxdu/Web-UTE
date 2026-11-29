@@ -125,6 +125,22 @@ public class UiFlowTests : IAsyncLifetime
         await Expect("LN sau chính sách mới");
         await Expect("TikTok Shop tăng trưởng nhanh nhất");
         Assert.Equal(3, await _page.Locator("canvas").CountAsync());
+        await Expect("Khoản chiếm tỷ trọng lớn nhất");
+        await Expect("Top SKU cần chú ý");
+        await Expect("Danh sách chính sách mới nhất");
+        // Bộ lọc: sàn → gian hàng, thời gian 3 tháng, tùy chỉnh
+        await _page.SelectOptionAsync("#d-plat", "SHO");
+        await Expect("Tác động từ chính sách mới");
+        await _page.Locator("#d-shops summary").ClickAsync();
+        await _page.Locator("#d-shops").GetByText("TUI-SHO-002 · TUI shop 2").ClickAsync();
+        await _page.Locator("#d-shops").GetByRole(AriaRole.Button, new() { Name = "Áp dụng" }).ClickAsync();
+        await Expect("TUI-SHO-002");
+        await _page.SelectOptionAsync("#d-period", "3m");
+        await Expect("× 3");
+        await _page.SelectOptionAsync("#d-period", "custom");
+        await _page.GetByLabel("Từ ngày").WaitForAsync();
+        await _page.SelectOptionAsync("#d-plat", "ALL");
+        await _page.SelectOptionAsync("#d-period", "30d");
 
         // ---- Doanh nghiệp & SKU ----
         // Quản lý doanh nghiệp: thông tin bị khóa → nhập lại mật khẩu → sửa → lưu → khóa lại
@@ -268,7 +284,8 @@ public class UiFlowTests : IAsyncLifetime
         await _page.GetByRole(AriaRole.Button, new() { Name = "Xem demo với dữ liệu mẫu" }).ClickAsync();
         await _page.WaitForURLAsync("**/#/dashboard");
         await Expect("Dữ liệu mô phỏng");
-        await Expect("Hiệu quả SKU");
+        await Expect("Top SKU cần chú ý");
+        await Expect("Tiêu chí trạng thái");
         Assert.Empty(_jsErrors);
     }
 }
