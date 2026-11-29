@@ -39,7 +39,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         ClockSkew = TimeSpan.FromMinutes(1),
     };
 });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(o => o.AddPolicy("admin", p => p.RequireClaim(TokenService.RoleClaim, PlatformShock.Api.Domain.Roles.Admin)));
 
 // ---------- Database (PostgreSQL; Database:Provider=sqlite cho dev/test) ----------
 var conn = cfg.GetConnectionString("Default")
@@ -52,6 +52,7 @@ builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<PolicyService>();
 builder.Services.AddScoped<ShopService>();
+builder.Services.AddScoped<AdminPolicyService>();
 builder.Services.AddHttpClient<GoogleTokenVerifier>();
 builder.Services.AddHostedService<PolicyActivationJob>();
 
@@ -82,8 +83,12 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await DbStartup.InitializeAsync(db, cfg, app.Logger);
     await CategoryFeeSeed.EnsureAsync(db);
-    if (scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>().Value.SeedDemoUser)
+    var authOpt = scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>().Value;
+    if (authOpt.SeedDemoUser)
         await scope.ServiceProvider.GetRequiredService<AccountService>().EnsureDemoUserAsync();
+    if (authOpt.SeedAdmin)
+        await scope.ServiceProvider.GetRequiredService<AccountService>().EnsureAdminAsync(authOpt.AdminEmail, authOpt.AdminPassword);
+    await AdminPolicySeed.EnsureAsync(db);
 }
 
 app.UseExceptionHandler();
@@ -110,6 +115,22 @@ if (!string.IsNullOrEmpty(frontend))
 
 app.UseAuthentication();
 app.UseAuthorization();
+// Doanh nghiệp bị Admin tạm khóa: chặn mọi API nghiệp vụ (kể cả token đã cấp trước khi khóa)
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.Identity?.IsAuthenticated == true && ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/api/auth")
+        && ctx.User.FindFirst(TokenService.CompanyClaim)?.Value is { } cidText && int.TryParse(cidText, out var cid))
+    {
+        var db = ctx.RequestServices.GetRequiredService<AppDbContext>();
+        if (await db.Companies.AsNoTracking().AnyAsync(c => c.Id == cid && c.Status == PlatformShock.Api.Domain.CompanyStatus.Locked))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { title = "Forbidden", status = 403, detail = "Tài khoản doanh nghiệp đang bị tạm khóa. Vui lòng liên hệ quản trị viên PLATFORM-SHOCK AI." });
+            return;
+        }
+    }
+    await next();
+});
 app.UseRateLimiter();
 
 app.MapOpenApi();
@@ -124,6 +145,8 @@ app.MapPolicyEndpoints();
 app.MapLibraryEndpoints();
 app.MapPricingEndpoints();
 app.MapFeeSimEndpoints();
+app.MapAdminEndpoints();
+app.MapSupportEndpoints();
 app.MapAnalysisEndpoints();
 app.MapAlertEndpoints();
 app.MapReportEndpoints();

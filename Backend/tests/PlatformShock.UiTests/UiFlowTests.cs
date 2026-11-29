@@ -306,6 +306,15 @@ public class UiFlowTests : IAsyncLifetime
         await _page.GetByRole(AriaRole.Button, new() { Name = "Nên ưu tiên bán sàn nào?" }).ClickAsync();
         await Expect("thứ tự ưu tiên");
 
+        // ---- Yêu cầu hỗ trợ gửi Admin ----
+        await Visit("support", "Gửi yêu cầu mới");
+        await _page.SelectOptionAsync("#sup-cat", "feature");
+        await _page.FillAsync("#sup-title", "Đề xuất từ kiểm thử UI");
+        await _page.FillAsync("#sup-content", "Thêm báo cáo PDF");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Gửi yêu cầu" }).ClickAsync();
+        await Toast("Đã gửi yêu cầu hỗ trợ");
+        await Expect("Yêu cầu của bạn (1)");
+
         // ---- Lịch sử ----
         await Visit("history", "Lịch sử chính sách");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Hoạt động tài khoản" }).ClickAsync();
@@ -329,6 +338,66 @@ public class UiFlowTests : IAsyncLifetime
             (e.Contains("/api/auth/login") && (e.Contains("401") || e.StartsWith("console: Failed to load resource"))) ||
             (e.Contains("/api/auth/verify-password") && (e.Contains("403") || e.StartsWith("console: Failed to load resource")));
         Assert.DoesNotContain(_jsErrors, e => !Expected(e));
+    }
+
+    [Fact]
+    public async Task AdminJourney_DashboardPolicyUploadPublish_CompaniesSupport_Logs()
+    {
+        await _page.GotoAsync(BaseUrl + "/#/login", new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
+        await _page.FillAsync("#email", "admin@platformshock.ai");
+        await _page.FillAsync("#password", "admin123");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đăng nhập", Exact = true }).Last.ClickAsync();
+        await _page.WaitForURLAsync("**/#/admin");
+        await Expect("Tổng doanh nghiệp");
+        await Expect("Cảnh báo dữ liệu");
+        await Expect("Yêu cầu tính năng mới");
+        // Admin không vào được trang kinh doanh
+        await _page.GotoAsync(BaseUrl + "/#/sku", new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
+        await _page.WaitForURLAsync("**/#/admin");
+
+        // Trang 2: bản nháp chưa đủ dữ liệu → tải lên chính sách mới → AI đối chiếu → công bố
+        await _page.GetByRole(AriaRole.Link, new() { Name = "Quản lý chính sách" }).ClickAsync();
+        await Expect("Danh sách chính sách");
+        await _page.GetByLabel("Xem chi tiết CS-LAZ-2702").ClickAsync();
+        await Expect("Chưa đủ dữ liệu để đối chiếu");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đóng" }).ClickAsync();
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Tải lên chính sách mới" }).ClickAsync();
+        await _page.SelectOptionAsync("#apu-plat", "TTK");
+        await _page.SelectOptionAsync("#apu-group", "Phí thanh toán");
+        await _page.FillAsync("#apu-name", "TikTok điều chỉnh phí giao dịch 2027");
+        await _page.FillAsync("#apu-src", "https://seller-vn.tiktok.com/university/");
+        await _page.GetByLabel("File chính sách").SetInputFilesAsync(new FilePayload { Name = "tiktok.txt", MimeType = "text/plain",
+            Buffer = Encoding.UTF8.GetBytes("TikTok Shop điều chỉnh phí xử lý giao dịch từ 5% lên 6%, áp dụng từ ngày 01/03/2027.") });
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Tải lên & AI phân tích" }).ClickAsync();
+        await Toast("AI đã phân tích tài liệu");
+        Assert.Equal("Tăng", await _page.GetByLabel("Kết quả Mức phí").InputValueAsync());
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Công bố chính sách" }).ClickAsync();
+        await Toast("Đã công bố");
+
+        // Trang 3: tìm doanh nghiệp theo email → chi tiết; xử lý yêu cầu hỗ trợ
+        await _page.GetByRole(AriaRole.Link, new() { Name = "Người dùng & doanh nghiệp" }).ClickAsync();
+        await Expect("Danh sách doanh nghiệp (");
+        await _page.FillAsync("#ac-q", "demo@platformshock.ai");
+        await _page.Locator("#ac-q").DispatchEventAsync("change");
+        await Expect("Danh sách doanh nghiệp (1)");
+        await _page.Locator("button[aria-label^='Chi tiết DN']").First.ClickAsync();
+        await Expect("Lịch sử yêu cầu hỗ trợ");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đóng" }).ClickAsync();
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Yêu cầu hỗ trợ" }).ClickAsync();
+        await _page.Locator("button[aria-label^='Xử lý yêu cầu']").First.ClickAsync();
+        await _page.FillAsync("#asp-resp", "Đã tiếp nhận, đang xử lý");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Lưu & phản hồi" }).ClickAsync();
+        await Toast("Đã cập nhật yêu cầu hỗ trợ");
+
+        // Trang 4: nhật ký có thao tác công bố, xem dữ liệu trước/sau
+        await _page.GetByRole(AriaRole.Link, new() { Name = "Nhật ký hoạt động" }).ClickAsync();
+        await _page.Locator("td", new() { HasText = "Công bố chính sách" }).First.WaitForAsync();
+        await _page.Locator("button[aria-label^='Chi tiết nhật ký']").First.ClickAsync();
+        await Expect("Dữ liệu trước khi thay đổi");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đóng" }).ClickAsync();
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đăng xuất" }).ClickAsync();
+        await Expect("Chào mừng trở lại");
+        Assert.Empty(_jsErrors);
     }
 
     [Fact]

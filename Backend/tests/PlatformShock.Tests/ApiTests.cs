@@ -630,6 +630,163 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         Assert.Equal("ABC-SHO-002", fs.GetProperty("context").GetProperty("shopCode").GetString());
     }
 
+    async Task<HttpClient> Admin()
+    {
+        var c = f.CreateClient();
+        var r = await Json(await c.PostAsJsonAsync("/api/auth/login", new { email = "admin@platformshock.ai", password = "admin123" }));
+        Assert.Equal("admin", r.GetProperty("role").GetString());
+        c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", r.GetProperty("token").GetString());
+        return c;
+    }
+
+    [Fact]
+    public async Task Admin_RoleGuard_Dashboard_Logs()
+    {
+        var user = await Demo();
+        Assert.Equal(HttpStatusCode.Forbidden, (await user.GetAsync("/api/admin/dashboard")).StatusCode); // người dùng thường không vào được
+        var a = await Admin();
+        Assert.Equal("admin", (await Json(await a.GetAsync("/api/auth/me"))).GetProperty("role").GetString());
+        var d = await Json(await a.GetAsync("/api/admin/dashboard"));
+        var k = d.GetProperty("kpi");
+        Assert.Equal(3, k.GetProperty("platforms").GetInt32());
+        Assert.True(k.GetProperty("policies").GetInt32() >= 7);
+        Assert.True(k.GetProperty("needUpdate").GetInt32() >= 1);   // bản nháp chờ xác minh
+        Assert.True(k.GetProperty("upcoming").GetInt32() >= 2);
+        Assert.True(k.GetProperty("companies").GetInt32() >= 1);
+        Assert.True(k.GetProperty("supportOpen").GetInt32() >= 1);
+        Assert.NotEmpty(d.GetProperty("featureRequests").EnumerateArray());
+        Assert.NotEmpty(d.GetProperty("dataAlerts").EnumerateArray());
+        // Đăng nhập/đăng xuất của Admin được ghi nhật ký; lọc theo phân hệ
+        await a.PostAsync("/api/auth/logout", null);
+        var logs = await Json(await a.GetAsync("/api/admin/logs?module=auth"));
+        var acts = logs.GetProperty("items").EnumerateArray().Select(l => l.GetProperty("action").GetString()).ToList();
+        Assert.Contains("Đăng nhập", acts);
+        Assert.Contains("Đăng xuất", acts);
+        var one = logs.GetProperty("items")[0].GetProperty("id").GetInt32();
+        Assert.Equal("auth", (await Json(await a.GetAsync($"/api/admin/logs/{one}"))).GetProperty("module").GetString());
+    }
+
+    [Fact]
+    public async Task Admin_PolicyUpload_AiCompare_EditPublish_RejectStop_Versions()
+    {
+        var a = await Admin();
+        var user = await Register(company: "Công ty NHAN");
+        await Json(await user.PostAsync("/api/data/sample", null));
+
+        // Danh sách + lọc trạng thái
+        var list = await Json(await a.GetAsync("/api/admin/policies?status=pending"));
+        var draft = list.GetProperty("items").EnumerateArray().First(x => x.GetProperty("code").GetString() == "CS-LAZ-2702");
+        var dd = await Json(await a.GetAsync($"/api/admin/policies/{draft.GetProperty("id").GetInt32()}"));
+        Assert.True(dd.GetProperty("insufficientData").GetBoolean());                       // chưa có bản cũ → chưa đủ dữ liệu
+        Assert.All(dd.GetProperty("analysis").EnumerateArray(), r => Assert.Equal("Chưa đủ dữ liệu", r.GetProperty("result").GetString()));
+        Assert.Equal(2, (await Json(await a.GetAsync("/api/admin/policies?platform=SHO&status=upcoming"))).GetProperty("items").GetArrayLength());
+
+        // Tải lên phiên bản mới cho chính sách hoa hồng Shopee: AI trích xuất 13% → 15%, đối chiếu với bản hiện hành → "Tăng"
+        var cur = (await Json(await a.GetAsync("/api/admin/policies?q=CS-SHO-2611"))).GetProperty("items")[0].GetProperty("id").GetInt32();
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent("Shopee điều chỉnh phí cố định ngành Mỹ phẩm 15%"), "name" },
+            { new StringContent("2027-03-01"), "effective" }, { new StringContent("2027-02-01"), "announced" },
+            { new ByteArrayContent(Encoding.UTF8.GetBytes("Shopee thông báo tăng phí cố định ngành Mỹ phẩm từ 13% lên 15%, áp dụng từ ngày 01/03/2027. Điều kiện áp dụng: shop Mall.")), "file", "tb-shopee.txt" },
+        };
+        var created = await a.PostAsync($"/api/admin/policies/{cur}/version", form);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var v3 = await Json(created);
+        Assert.Equal(3, v3.GetProperty("version").GetInt32());
+        Assert.Equal(0.15, v3.GetProperty("newValue").GetDouble(), 6);
+        Assert.Equal("Vẻ đẹp", v3.GetProperty("category").GetString());
+        var rows = v3.GetProperty("analysis").EnumerateArray().ToList();
+        Assert.Equal("Tăng", rows[0].GetProperty("result").GetString());
+        Assert.Equal("Thay đổi", rows.Single(r => r.GetProperty("item").GetString() == "Ngày hiệu lực").GetProperty("result").GetString());
+        var id3 = v3.GetProperty("id").GetInt32();
+
+        // Công bố khi thiếu nguồn → 400 (nguồn kế thừa từ bản trước nên phải xóa để thử); chỉnh sửa thông tin rồi công bố
+        await Json(await a.PutAsJsonAsync($"/api/admin/policies/{id3}", new { sourceUrl = "" }));
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync($"/api/admin/policies/{id3}/publish", new { })).StatusCode);
+        await Json(await a.PutAsJsonAsync($"/api/admin/policies/{id3}", new { sourceUrl = "https://banhang.shopee.vn/edu/", newValue = 0.15 }));
+        await Json(await a.PostAsync($"/api/admin/policies/{id3}/draft", null));
+        var pub = await Json(await a.PostAsJsonAsync($"/api/admin/policies/{id3}/publish", new { reason = "Đã đối chiếu văn bản gốc" }));
+        Assert.True(pub.GetProperty("appliedCompanies").GetInt32() >= 1);
+        // Doanh nghiệp nhận thay đổi: biểu phí NGB (Mỹ phẩm → danh mục Vẻ đẹp) 15% + văn bản trong thư viện có link nguồn
+        var pols = await Json(await user.GetAsync("/api/policies"));
+        Assert.Equal(0.15, pols.EnumerateArray().Single(p => p.GetProperty("platform").GetString() == "SHO").GetProperty("next").GetProperty("commission").GetProperty("NGB").GetDouble(), 6);
+        var docs = (await Json(await user.GetAsync("/api/policies/docs?platform=SHO"))).EnumerateArray().ToList();
+        Assert.Contains(docs, d => d.GetProperty("adminPolicyId").ValueKind == JsonValueKind.Number && d.GetProperty("sourceUrl").GetString() == "https://banhang.shopee.vn/edu/");
+        Assert.Equal(HttpStatusCode.Conflict, (await a.PutAsJsonAsync($"/api/admin/policies/{id3}", new { name = "x" })).StatusCode); // đã công bố → không sửa
+
+        // Lịch sử thay đổi: chuỗi 3 phiên bản + nhật ký công bố
+        var det = await Json(await a.GetAsync($"/api/admin/policies/{id3}"));
+        Assert.Equal(3, det.GetProperty("versions").GetArrayLength());
+        Assert.Contains(det.GetProperty("history").EnumerateArray(), l => l.GetProperty("action").GetString() == "Công bố chính sách");
+        Assert.Contains("13% lên 15%", Encoding.UTF8.GetString(await a.GetByteArrayAsync($"/api/admin/policies/{id3}/file")));
+
+        // Từ chối bản nháp (bắt buộc lý do); ngừng áp dụng / khôi phục
+        var did = draft.GetProperty("id").GetInt32();
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync($"/api/admin/policies/{did}/reject", new { })).StatusCode);
+        Assert.Equal("rejected", (await Json(await a.PostAsJsonAsync($"/api/admin/policies/{did}/reject", new { reason = "Sai nguồn" }))).GetProperty("status").GetString());
+        Assert.Equal("stopped", (await Json(await a.PostAsJsonAsync($"/api/admin/policies/{id3}/status", new { status = "stopped", reason = "Sàn thu hồi" }))).GetProperty("status").GetString());
+        Assert.Equal("expired", (await Json(await a.GetAsync($"/api/admin/policies/{id3}"))).GetProperty("status").GetString());
+        Assert.Equal("published", (await Json(await a.PostAsJsonAsync($"/api/admin/policies/{id3}/status", new { status = "published" }))).GetProperty("status").GetString());
+
+        // Tải lên chính sách mới không có file lẫn nội dung → 400
+        using var empty = new MultipartFormDataContent { { new StringContent("LAZ"), "platform" }, { new StringContent(PolicyGroupsName), "group" }, { new StringContent("X"), "name" } };
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsync("/api/admin/policies", empty)).StatusCode);
+    }
+
+    const string PolicyGroupsName = "Vận chuyển";
+
+    [Fact]
+    public async Task Admin_Companies_LockUnlock_Plan_Support()
+    {
+        var a = await Admin();
+        var email = $"lock{Guid.NewGuid():N}@shop.vn";
+        var u = f.CreateClient();
+        var tok = (await Json(await u.PostAsJsonAsync("/api/auth/register", new { email, password = "secret12", companyName = "Công ty KHOATK" }))).GetProperty("token").GetString();
+        u.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+
+        // Người dùng gửi yêu cầu hỗ trợ
+        var sr = await Json(await u.PostAsJsonAsync("/api/support", new { category = "data", title = "Không tải được file", content = "File xlsx báo lỗi" }));
+        Assert.Equal(HttpStatusCode.BadRequest, (await u.PostAsJsonAsync("/api/support", new { category = "khac", title = "x", content = "y" })).StatusCode);
+
+        // Danh sách doanh nghiệp: tìm theo email, lọc trạng thái; Admin hệ thống không nằm trong danh sách
+        var cos = (await Json(await a.GetAsync($"/api/admin/companies?q={email}"))).EnumerateArray().ToList();
+        var co = Assert.Single(cos);
+        Assert.StartsWith("DN", co.GetProperty("code").GetString());
+        var cid = co.GetProperty("id").GetInt32();
+        Assert.DoesNotContain((await Json(await a.GetAsync("/api/admin/companies"))).EnumerateArray(), x => x.GetProperty("name").GetString()!.Contains("Quản trị hệ thống"));
+
+        // Gói dịch vụ & thời hạn
+        await Json(await a.PutAsJsonAsync($"/api/admin/companies/{cid}/plan", new { plan = "Pro", expires = "2027-12-31" }));
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PutAsJsonAsync($"/api/admin/companies/{cid}/plan", new { plan = "VIP" })).StatusCode);
+
+        // Khóa: bắt buộc lý do; tài khoản bị khóa không đăng nhập được và token cũ bị chặn
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync($"/api/admin/companies/{cid}/lock", new { locked = true })).StatusCode);
+        await Json(await a.PostAsJsonAsync($"/api/admin/companies/{cid}/lock", new { locked = true, reason = "Vi phạm điều khoản" }));
+        Assert.Equal(HttpStatusCode.Forbidden, (await f.CreateClient().PostAsJsonAsync("/api/auth/login", new { email, password = "secret12" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await u.GetAsync("/api/skus")).StatusCode);
+        Assert.Equal(1, (await Json(await a.GetAsync("/api/admin/companies?status=locked"))).EnumerateArray().Count(x => x.GetProperty("id").GetInt32() == cid));
+        await Json(await a.PostAsJsonAsync($"/api/admin/companies/{cid}/lock", new { locked = false }));
+        Assert.Equal(HttpStatusCode.OK, (await u.GetAsync("/api/skus")).StatusCode);
+
+        // Chi tiết: gói, số người dùng, lịch sử hỗ trợ, lịch sử xử lý
+        var det = await Json(await a.GetAsync($"/api/admin/companies/{cid}"));
+        Assert.Equal("Pro", det.GetProperty("plan").GetString());
+        Assert.Equal(1, det.GetProperty("userCount").GetInt32());
+        Assert.Single(det.GetProperty("support").EnumerateArray());
+        Assert.Equal(3, det.GetProperty("history").GetArrayLength()); // gói + khóa + mở khóa
+
+        // Admin phản hồi, chuyển bộ phận, đóng yêu cầu → người dùng thấy phản hồi
+        var sid = sr.GetProperty("id").GetInt32();
+        var up = await Json(await a.PutAsJsonAsync($"/api/admin/support/{sid}", new { response = "Đã kiểm tra, vui lòng lưu lại file dạng .xlsx" }));
+        Assert.Equal("processing", up.GetProperty("status").GetString());
+        Assert.Equal("forwarded", (await Json(await a.PutAsJsonAsync($"/api/admin/support/{sid}", new { department = "Kỹ thuật dữ liệu" }))).GetProperty("status").GetString());
+        await Json(await a.PutAsJsonAsync($"/api/admin/support/{sid}", new { status = "resolved" }));
+        var mine = (await Json(await u.GetAsync("/api/support"))).EnumerateArray().Single();
+        Assert.Equal("resolved", mine.GetProperty("status").GetString());
+        Assert.StartsWith("Đã kiểm tra", mine.GetProperty("response").GetString());
+        Assert.Contains((await Json(await a.GetAsync("/api/admin/logs?module=support"))).GetProperty("items").EnumerateArray(), l => l.GetProperty("action").GetString() == "Xử lý yêu cầu hỗ trợ");
+    }
+
     // ---------------- Giai đoạn 3: chính sách ----------------
 
     [Fact]

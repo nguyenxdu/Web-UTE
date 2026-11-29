@@ -91,6 +91,29 @@ public sealed record PricingFromSimRequest(
     int ShopId, [property: Required] string Sku, [property: Required, RegularExpression("^(cur|next)$")] string Which,
     [property: Range(-1e9, 1e9)] double Profit, [property: Range(0, 1e12)] double Price, [property: MaxLength(20_000)] string? SimJson = null);
 
+// ---- Admin ----
+/// <summary>Admin chỉnh sửa kết quả AI trước khi công bố. Analysis = bảng đối chiếu đã sửa (null = để AI phân tích lại).</summary>
+public sealed record AdminPolicyEdit(
+    [property: MaxLength(300)] string? Name = null, string? Platform = null, string? Group = null,
+    DateOnly? Announced = null, DateOnly? Effective = null, [property: MaxLength(500)] string? SourceUrl = null,
+    string? FeeType = null, string? Category = null, [property: Range(0, 1e9)] double? OldValue = null, [property: Range(0, 1e9)] double? NewValue = null,
+    [property: MaxLength(50_000)] string? Text = null, List<Services.AnalysisRow>? Analysis = null, bool ClearFee = false);
+
+public sealed record AdminReason([property: MaxLength(1000)] string? Reason = null);
+public sealed record AdminStatusRequest([property: Required, RegularExpression("^(stopped|published)$")] string Status, [property: MaxLength(1000)] string? Reason = null);
+public sealed record CompanyLockRequest(bool Locked, [property: MaxLength(1000)] string? Reason = null);
+public sealed record CompanyPlanRequest([property: Required, RegularExpression("^(Free|Basic|Pro|Enterprise)$", ErrorMessage = "Gói: Free / Basic / Pro / Enterprise")] string Plan, DateOnly? Expires = null);
+
+// ---- Hỗ trợ ----
+public sealed record SupportCreate(
+    [property: Required, RegularExpression("^(account|data|calc|policy|feature)$")] string Category,
+    [property: Required(ErrorMessage = "Nhập tiêu đề"), MaxLength(200)] string Title,
+    [property: Required(ErrorMessage = "Nhập nội dung"), MaxLength(5000)] string Content);
+
+public sealed record SupportUpdate(
+    [property: RegularExpression("^(new|processing|forwarded|resolved|closed)$")] string? Status = null,
+    [property: MaxLength(5000)] string? Response = null, [property: MaxLength(100)] string? Department = null);
+
 // ---- Chính sách (B6–B8) ----
 public sealed record PolicyExtractRequest([property: Required, MinLength(10), MaxLength(50_000)] string Text);
 

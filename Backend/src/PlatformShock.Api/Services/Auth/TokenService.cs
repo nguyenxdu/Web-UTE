@@ -11,6 +11,7 @@ namespace PlatformShock.Api.Services.Auth;
 public sealed class TokenService(IOptions<AuthOptions> options)
 {
     public const string CompanyClaim = "company_id";
+    public const string RoleClaim = "role";
 
     public static SymmetricSecurityKey SigningKey(string key) => new(Encoding.UTF8.GetBytes(key));
 
@@ -25,6 +26,7 @@ public sealed class TokenService(IOptions<AuthOptions> options)
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
                 new Claim(JwtRegisteredClaimNames.Email, user.Email),
                 new Claim(CompanyClaim, user.CompanyId.ToString()),
+                new Claim(RoleClaim, user.Role),
             ],
             expires: DateTime.UtcNow.AddHours(o.TokenHours),
             signingCredentials: new SigningCredentials(SigningKey(o.JwtKey), SecurityAlgorithms.HmacSha256));

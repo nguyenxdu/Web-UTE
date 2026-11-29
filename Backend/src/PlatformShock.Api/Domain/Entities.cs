@@ -12,6 +12,7 @@ public class User
     public string Email { get; set; } = "";
     public string? PasswordHash { get; set; }     // null nếu chỉ đăng nhập Google
     public string? GoogleSubject { get; set; }    // "sub" trong Google ID token
+    public string Role { get; set; } = Roles.User; // user / admin (System Admin)
     public string Name { get; set; } = "";
     public int CompanyId { get; set; }
     public Company Company { get; set; } = null!;
@@ -192,6 +193,7 @@ public class PolicyDoc
     public double? NewValue { get; set; }
     public string? SourceText { get; set; }       // nội dung gốc để đối chiếu
     public string? SourceUrl { get; set; }        // đường dẫn thông báo chính thức của sàn
+    public int? AdminPolicyId { get; set; }       // công bố từ kho chính sách của Admin
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -238,6 +240,88 @@ public class PricingEntry
     public string Source { get; set; } = "calc";   // calc / sim
     public string? SimJson { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public static class Roles
+{
+    public const string User = "user";
+    public const string Admin = "admin";
+}
+
+/// <summary>
+/// Kho chính sách hệ thống do System Admin quản lý (Trang 2 – Quản lý chính sách):
+/// tải tài liệu → AI trích xuất & đối chiếu với phiên bản hiện hành cùng sàn + nhóm → Admin xác minh → công bố
+/// (cập nhật biểu phí + thư viện của mọi doanh nghiệp). Mỗi lần cập nhật là một phiên bản mới (PreviousId).
+/// </summary>
+public class AdminPolicy
+{
+    public int Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Platform { get; set; } = "";
+    public string Group { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? FileName { get; set; }
+    public byte[]? File { get; set; }
+    public string Text { get; set; } = "";            // nội dung (AI trích xuất từ file hoặc Admin dán)
+    public DateOnly? Announced { get; set; }           // ngày sàn công bố
+    public DateOnly? Effective { get; set; }           // ngày bắt đầu áp dụng
+    public string? SourceUrl { get; set; }             // nguồn tài liệu chính thức
+    public string Status { get; set; } = AdminPolicyStatus.Draft;
+    public int Version { get; set; } = 1;
+    public int? PreviousId { get; set; }
+    public string Analysis { get; set; } = "[]";       // JSON: bảng đối chiếu AI (đã chỉnh sửa nếu có)
+    public bool InsufficientData { get; set; }         // chưa có bản cũ để đối chiếu
+    public double Confidence { get; set; }
+    public string? FeeType { get; set; }
+    public string? Category { get; set; }              // danh mục cấp 1 áp dụng (null = tất cả)
+    public double? OldValue { get; set; }
+    public double? NewValue { get; set; }
+    public string? RejectReason { get; set; }
+    public int AppliedCompanies { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? PublishedAt { get; set; }
+}
+
+public static class AdminPolicyStatus
+{
+    public const string Draft = "draft";         // chờ xác minh / bản nháp
+    public const string Published = "published"; // đã công bố (hiện hành / sắp hiệu lực / hết hiệu lực tính theo ngày)
+    public const string Rejected = "rejected";   // từ chối (sai nguồn / không hợp lệ)
+    public const string Stopped = "stopped";     // ngừng áp dụng
+}
+
+/// <summary>Yêu cầu hỗ trợ người dùng gửi Admin (Trang 3 – mục 3.4).</summary>
+public class SupportRequest
+{
+    public int Id { get; set; }
+    public int CompanyId { get; set; }
+    public int UserId { get; set; }
+    public string Category { get; set; } = "account"; // account / data / calc / policy / feature
+    public string Title { get; set; } = "";
+    public string Content { get; set; } = "";
+    public string Status { get; set; } = "new";        // new / processing / forwarded / resolved / closed
+    public string? Department { get; set; }
+    public string? Response { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Nhật ký thao tác quản trị (Trang 4) – ai, lúc nào, làm gì, phân hệ, dữ liệu trước/sau, kết quả, lý do.</summary>
+public class AdminLog
+{
+    public int Id { get; set; }
+    public int? ActorId { get; set; }
+    public string ActorName { get; set; } = "";
+    public string Action { get; set; } = "";
+    public string Module { get; set; } = "";     // auth / policy / company / support / system
+    public string Target { get; set; } = "";
+    public string Status { get; set; } = "success";
+    public string? Before { get; set; }
+    public string? After { get; set; }
+    public string? Reason { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>Quyết định của người bán với đề xuất AI (Bước 13): ok / no.</summary>

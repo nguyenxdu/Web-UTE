@@ -54,6 +54,22 @@ public sealed class AccountService(AppDbContext db)
         await SeedData.LoadSampleDataAsync(db, c.Id);
     }
 
+    /// <summary>
+    /// Tài khoản System Admin: gắn với một "doanh nghiệp hệ thống" (IsSystem) không có dữ liệu kinh doanh,
+    /// không xuất hiện trong danh sách doanh nghiệp.
+    /// </summary>
+    public async Task EnsureAdminAsync(string email, string password)
+    {
+        if (await FindByEmailAsync(email) is not null) return;
+        var company = new Company { Name = "PLATFORM-SHOCK AI (Quản trị hệ thống)", Code = "SYS", BusinessType = "Công ty TNHH", Onboarded = true, Connected = true, IsSystem = true };
+        db.Companies.Add(company);
+        await db.SaveChangesAsync();
+        var user = new User { Email = email.Trim().ToLowerInvariant(), Name = "System Admin", CompanyId = company.Id, Role = Roles.Admin };
+        user.PasswordHash = Hasher.HashPassword(user, password);
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+    }
+
     /// <summary>"Công ty TNHH ABC Việt Nam" → "ABC" (chữ in hoa đầu tiên dài ≥2), tối đa 6 ký tự.</summary>
     public static string SuggestCode(string companyName)
     {

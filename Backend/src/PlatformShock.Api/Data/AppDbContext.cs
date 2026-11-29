@@ -19,6 +19,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Shop> Shops => Set<Shop>();
     public DbSet<CategoryFee> CategoryFees => Set<CategoryFee>();
     public DbSet<PricingEntry> PricingEntries => Set<PricingEntry>();
+    public DbSet<AdminPolicy> AdminPolicies => Set<AdminPolicy>();
+    public DbSet<SupportRequest> SupportRequests => Set<SupportRequest>();
+    public DbSet<AdminLog> AdminLogs => Set<AdminLog>();
     public DbSet<ShopSku> ShopSkus => Set<ShopSku>();
     public DbSet<Sku> Skus => Set<Sku>();
     public DbSet<PlatformPolicy> PlatformPolicies => Set<PlatformPolicy>();

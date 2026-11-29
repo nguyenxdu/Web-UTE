@@ -71,7 +71,7 @@ const INDS = () => Object.fromEntries((SES ? SES.co.industries : []).map(i => [i
 const indName = c => INDS()[c] || c;
 function signIn(res) {
   TOKEN = res.token; store.set("psai_token", TOKEN); SES = null; ui.coEdit = null; ui.upload = null; ui.obShops = null;
-  nav(res.onboarded ? '#/dashboard' : '#/onboarding/1');
+  nav(res.role === 'admin' ? '#/admin' : res.onboarded ? '#/dashboard' : '#/onboarding/1');
 }
 function signOut() { TOKEN = null; store.set("psai_token", null); SES = null; ui.authTab = "login"; ui.obShops = null; ui.coEdit = null; }
 
@@ -121,6 +121,8 @@ const TITLES = {
   feesim: ['Mô phỏng lợi nhuận mỗi đơn', 'Tính phí sàn, thuế và lợi nhuận trên mỗi đơn – so sánh Shopee · TikTok Shop · Lazada'],
 };
 const VIEWS = {}, LOAD = {}, AFTER = {};
+const isAdmin = () => !!(SES && SES.me && SES.me.role === 'admin');
+const ADMIN_NAV = []; // admin.js điền 4 trang quản trị
 
 let routeSeq = 0;
 async function route(keepScroll) {
@@ -135,15 +137,22 @@ async function route(keepScroll) {
     if (!TOKEN) page = 'login';
     else {
       if (!SES) await loadSession();
-      if (!SES.co.onboarded && page !== 'onboarding') { location.hash = '#/onboarding/1'; return; }
-      if (page === 'login') page = 'dashboard';
-      if (page !== 'onboarding' && !VIEWS[page]) page = 'dashboard';
+      if (isAdmin()) {
+        // System Admin chỉ dùng 4 trang quản trị, không vào trang kinh doanh của doanh nghiệp
+        if (!page.startsWith('admin') || !VIEWS[page]) { if (location.hash !== '#/admin') { location.hash = '#/admin'; return; } page = 'admin'; }
+      } else {
+        if (page.startsWith('admin')) page = 'dashboard';
+        if (!SES.co.onboarded && page !== 'onboarding') { location.hash = '#/onboarding/1'; return; }
+        if (page === 'login') page = 'dashboard';
+        if (page !== 'onboarding' && !VIEWS[page]) page = 'dashboard';
+      }
     }
     D = {};
     await (LOAD[page] || (() => {}))(+(h[1] || 1));
-    if (TOKEN && page !== 'login' && page !== 'onboarding') SES.unread = (await api('/api/alerts/unread-count')).unread;
+    if (TOKEN && page !== 'login' && page !== 'onboarding' && !isAdmin()) SES.unread = (await api('/api/alerts/unread-count')).unread;
   } catch (e) {
     err = e.message;
+    if (/tạm khóa/.test(err)) { signOut(); page = 'login'; }   // doanh nghiệp bị Admin khóa
     if (!TOKEN) page = 'login';
   }
   if (seq !== routeSeq) return; // đã có lần điều hướng mới hơn
@@ -176,13 +185,13 @@ function shell(page, body) {
   const ini = (name || 'U').trim().split(/\s+/).pop()[0].toUpperCase();
   return `<div class="shell">
   <aside class="side" id="side">
-    <a class="brand" href="#/dashboard"><span class="logo">${ic('bar-chart-3')}</span><span>PLATFORM-<br>SHOCK <small>AI</small></span></a>
+    <a class="brand" href="#/${isAdmin() ? "admin" : "dashboard"}"><span class="logo">${ic('bar-chart-3')}</span><span>PLATFORM-<br>SHOCK <small>AI</small></span></a>
     <nav class="nav">
-      ${NAV.filter(([k]) => VIEWS[k]).map(([k, i, l]) => `${k === 'policy' ? '<div class="nav-sep">Chính sách & giá</div>' : ''}${k === 'profit' ? '<div class="nav-sep">Phân tích & tối ưu</div>' : ''}${k === 'assistant' ? '<div class="nav-sep">Hỗ trợ</div>' : ''}
+      ${(isAdmin() ? ADMIN_NAV : NAV).filter(([k]) => VIEWS[k]).map(([k, i, l]) => `${k === 'policy' ? '<div class="nav-sep">Chính sách & giá</div>' : ''}${k === 'profit' ? '<div class="nav-sep">Phân tích & tối ưu</div>' : ''}${k === 'assistant' ? '<div class="nav-sep">Hỗ trợ</div>' : ''}
       <a href="#/${k}" class="${k === page ? 'active' : ''}">${ic(i)}${l}${k === 'alerts' && n ? `<span class="cnt">${n}</span>` : ''}</a>`).join('')}
     </nav>
-    <div class="upgrade">${ic('crown')}<b>Nâng cấp gói Pro</b><p class="small muted">Kết nối API sàn, tự động cập nhật chính sách và dữ liệu theo lịch.</p>
-      <button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="toast('Gói Pro sẽ mở ở Giai đoạn 2')">Nâng cấp ngay ${ic('arrow-right')}</button></div>
+    ${isAdmin() ? `<div class="upgrade"><span class="badge">${ic("shield-check")} System Admin</span><p class="small muted" style="margin-top:8px">Quản trị nền tảng: chính sách, doanh nghiệp, hỗ trợ, nhật ký. Không truy cập dữ liệu kinh doanh của doanh nghiệp.</p></div>` : `<div class="upgrade">${ic('crown')}<b>Nâng cấp gói Pro</b><p class="small muted">Kết nối API sàn, tự động cập nhật chính sách và dữ liệu theo lịch.</p>
+      <button class="btn btn-primary btn-sm" style="margin-top:12px" onclick="toast('Gói Pro sẽ mở ở Giai đoạn 2')">Nâng cấp ngay ${ic("arrow-right")}</button></div>`}
     <div class="user"><span class="avatar">${esc(ini)}</span><div style="flex:1;min-width:0"><div class="bold small">${esc(name)}</div><div class="xs muted">${esc(SES.co.name)}</div></div>
       <button class="icon-btn" title="Đăng xuất" aria-label="Đăng xuất" onclick="A.logout()">${ic('log-out')}</button></div>
   </aside>
@@ -190,8 +199,8 @@ function shell(page, body) {
     <header class="topbar">
       <button class="icon-btn menu-btn" aria-label="Mở menu" onclick="A.menu()">${ic('menu')}</button>
       <div class="t-title"><h1>${t}</h1><p>${sub}</p></div>
-      <a class="icon-btn bell" href="#/alerts" aria-label="Thông báo">${ic('bell')}${n ? `<span class="n">${n}</span>` : ''}</a>
-      <a class="icon-btn" href="#/assistant" aria-label="Trợ lý AI">${ic('message-circle')}</a>
+      ${isAdmin() ? "" : `<a class="icon-btn bell" href="#/alerts" aria-label="Thông báo">${ic('bell')}${n ? `<span class="n">${n}</span>` : ''}</a>`}
+      ${isAdmin() ? "" : `<a class="icon-btn" href="#/assistant" aria-label="Trợ lý AI">${ic('message-circle')}</a>`}
       <span class="avatar" title="${esc(name)}">${esc(ini)}</span>
     </header>
     <main class="content">${body}</main>
@@ -236,7 +245,7 @@ const A = {
     });
     google.accounts.id.prompt();
   },
-  logout() { signOut(); nav('#/login'); },
+  logout() { if (TOKEN) api('/api/auth/logout', { method: 'POST' }).catch(() => {}); signOut(); nav('#/login'); },
 
   // --- Doanh nghiệp: thông tin công ty ---
   co(k, v) { ui.coEdit[k] = v; },

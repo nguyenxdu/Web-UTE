@@ -11,6 +11,8 @@ namespace PlatformShock.Api.Endpoints;
 /// <summary>Bước 1 (M1) – Đăng ký / Đăng nhập bằng email hoặc Google, tài khoản demo.</summary>
 public static class AuthEndpoints
 {
+    static IResult Locked() => Results.Problem("Tài khoản doanh nghiệp đang bị tạm khóa. Vui lòng liên hệ quản trị viên PLATFORM-SHOCK AI.", statusCode: StatusCodes.Status403Forbidden);
+
     public static void MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/auth").WithTags("Auth");
@@ -30,11 +32,20 @@ public static class AuthEndpoints
         {
             var user = await accounts.FindByEmailAsync(req.Email);
             if (user is null || !AccountService.CheckPassword(user, req.Password))
+            {
+                if (user?.Role == Roles.Admin)
+                {
+                    db.AdminLog(user.Id, user.Name, "Đăng nhập", "auth", user.Email, status: "failed", reason: "Sai mật khẩu");
+                    await db.SaveChangesAsync();
+                }
                 return Results.Problem("Email hoặc mật khẩu không đúng.", statusCode: StatusCodes.Status401Unauthorized);
-            db.Log(user.CompanyId, "Đăng nhập bằng email");
-            await db.SaveChangesAsync();
+            }
             var company = await db.Companies.FindAsync(user.CompanyId);
-            return Results.Ok(new { token = tokens.Issue(user), onboarded = company!.Onboarded });
+            if (company!.Status == CompanyStatus.Locked) return Locked();
+            if (user.Role == Roles.Admin) db.AdminLog(user.Id, user.Name, "Đăng nhập", "auth", user.Email);
+            else db.Log(user.CompanyId, "Đăng nhập bằng email");
+            await db.SaveChangesAsync();
+            return Results.Ok(new { token = tokens.Issue(user), onboarded = company.Onboarded, role = user.Role });
         });
 
         // Đăng nhập Google: frontend gửi ID token từ Google Identity Services.
@@ -49,10 +60,11 @@ public static class AuthEndpoints
             if (user is null)
                 user = await accounts.CreateAsync(id.Email, null, req.CompanyName ?? id.Name, id.Name, id.Subject);
             else if (user.GoogleSubject is null) user.GoogleSubject = id.Subject; // liên kết tài khoản email sẵn có
+            var company = await db.Companies.FindAsync(user.CompanyId);
+            if (company!.Status == CompanyStatus.Locked) return Locked();
             db.Log(user.CompanyId, "Đăng nhập bằng Google");
             await db.SaveChangesAsync();
-            var company = await db.Companies.FindAsync(user.CompanyId);
-            return Results.Ok(new { token = tokens.Issue(user), onboarded = company!.Onboarded });
+            return Results.Ok(new { token = tokens.Issue(user), onboarded = company.Onboarded, role = user.Role });
         });
 
         // Vào chế độ demo (dữ liệu mẫu, đã onboard sẵn)
@@ -60,6 +72,7 @@ public static class AuthEndpoints
         {
             await accounts.EnsureDemoUserAsync();
             var user = (await accounts.FindByEmailAsync(SeedData.DemoEmail))!;
+            if ((await db.Companies.FindAsync(user.CompanyId))!.Status == CompanyStatus.Locked) return Locked();
             db.Log(user.CompanyId, "Vào chế độ demo");
             await db.SaveChangesAsync();
             return Results.Ok(new { token = tokens.Issue(user), onboarded = true });
@@ -72,11 +85,24 @@ public static class AuthEndpoints
         g.MapGet("/me",async (ClaimsPrincipal principal, AppDbContext db) =>
         {
             var u = await db.Users.AsNoTracking().Include(x => x.Company).FirstOrDefaultAsync(x => x.Id == principal.UserId());
-            return u is null ? Results.Unauthorized() : Results.Ok(new
+            if (u is null) return Results.Unauthorized();
+            if (u.Company.Status == CompanyStatus.Locked) return Locked();
+            return Results.Ok(new
             {
-                u.Id, u.Email, u.Name, hasPassword = u.PasswordHash is not null,
+                u.Id, u.Email, u.Name, u.Role, hasPassword = u.PasswordHash is not null,
                 company = new { u.Company.Id, u.Company.Name, u.Company.Code, u.Company.Onboarded, u.Company.Connected },
             });
+        }).RequireAuthorization();
+
+        // Đăng xuất: ghi nhận vào nhật ký (JWT không trạng thái – frontend xóa token)
+        g.MapPost("/logout", async (ClaimsPrincipal principal, AppDbContext db) =>
+        {
+            var u = await db.Users.FirstOrDefaultAsync(x => x.Id == principal.UserId());
+            if (u is null) return Results.NoContent();
+            if (u.Role == Roles.Admin) db.AdminLog(u.Id, u.Name, "Đăng xuất", "auth", u.Email);
+            else db.Log(u.CompanyId, "Đăng xuất");
+            await db.SaveChangesAsync();
+            return Results.NoContent();
         }).RequireAuthorization();
 
         // Xác thực lại mật khẩu trước thao tác nhạy cảm (mở khóa chỉnh sửa thông tin doanh nghiệp)

@@ -11,6 +11,10 @@ public sealed class AuthOptions
     public string? GoogleClientId { get; set; }
     /// <summary>Tạo sẵn tài khoản demo (demo@platformshock.ai / demo123) với dữ liệu mẫu.</summary>
     public bool SeedDemoUser { get; set; } = true;
+    /// <summary>Tạo sẵn tài khoản System Admin (AdminEmail / AdminPassword). Đổi mật khẩu khi deploy (Auth__AdminPassword).</summary>
+    public bool SeedAdmin { get; set; } = true;
+    public string AdminEmail { get; set; } = "admin@platformshock.ai";
+    public string AdminPassword { get; set; } = "admin123";
     /// <summary>File lưu khóa JWT tự sinh khi không cấu hình JwtKey (nên nằm trong volume để giữ phiên đăng nhập khi restart).</summary>
     public string KeyFile { get; set; } = "data/jwt.key";
 
