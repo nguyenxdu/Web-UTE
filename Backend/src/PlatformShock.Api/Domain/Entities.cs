@@ -216,6 +216,30 @@ public class CategoryFee
     public string Note { get; set; } = "";
 }
 
+/// <summary>
+/// Trạng thái Tính giá của một SKU tại một shop theo một chính sách (cur = hiện tại, next = sắp diễn ra):
+/// tùy chọn phí, đã xác nhận (khóa) hay chưa, LN sau thay đổi được lưu khi xác nhận, đề xuất giá (giao diện 2),
+/// hoặc dữ liệu mô phỏng được chốt từ trang Mô phỏng (Source = sim).
+/// </summary>
+public class PricingEntry
+{
+    public int Id { get; set; }
+    public int CompanyId { get; set; }
+    public int ShopId { get; set; }
+    public string SkuCode { get; set; } = "";
+    public string Which { get; set; } = "next";
+    public double AffiliatePct { get; set; }
+    public bool VoucherOn { get; set; }
+    public bool Confirmed { get; set; }
+    public double? ProfitBefore { get; set; }
+    public double? ProfitAfter { get; set; }
+    public double? TargetPct { get; set; }
+    public double? SuggestedPrice { get; set; }
+    public string Source { get; set; } = "calc";   // calc / sim
+    public string? SimJson { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
 /// <summary>Quyết định của người bán với đề xuất AI (Bước 13): ok / no.</summary>
 public class RecommendationDecision
 {

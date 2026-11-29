@@ -95,6 +95,8 @@ const NAV = [
   ['business', 'building-2', 'Quản lý doanh nghiệp'],
   ['sku', 'package', 'Quản lý SKU'],
   ['policy', 'library', 'Thư viện chính sách'],
+  ['pricing', 'calculator', 'Tính giá'],
+  ['feesim', 'flask-round', 'Mô phỏng'],
   ['profit', 'trending-up', 'Phân tích lợi nhuận'],
   ['simulate', 'flask-conical', 'Mô phỏng chiến lược'],
   ['allocate', 'git-fork', 'Phân bổ đa sàn'],
@@ -115,6 +117,8 @@ const TITLES = {
   report: ['Đề xuất & theo dõi', 'Báo cáo AI, quyết định của bạn và hiệu quả thực tế'],
   assistant: ['Trợ lý AI', 'Hỏi về chính sách, chi phí, lợi nhuận và đề xuất của hệ thống'],
   history: ['Lịch sử hoạt động', 'Lịch sử thay đổi chính sách và thao tác trong hệ thống'],
+  pricing: ['Công cụ tính giá', 'Phí theo từng sàn cho SKU của gian hàng – chính sách hiện tại và sắp diễn ra'],
+  feesim: ['Mô phỏng lợi nhuận mỗi đơn', 'Tính phí sàn, thuế và lợi nhuận trên mỗi đơn – so sánh Shopee · TikTok Shop · Lazada'],
 };
 const VIEWS = {}, LOAD = {}, AFTER = {};
 
@@ -174,7 +178,7 @@ function shell(page, body) {
   <aside class="side" id="side">
     <a class="brand" href="#/dashboard"><span class="logo">${ic('bar-chart-3')}</span><span>PLATFORM-<br>SHOCK <small>AI</small></span></a>
     <nav class="nav">
-      ${NAV.map(([k, i, l], idx) => `${idx === 3 ? '<div class="nav-sep">Phân tích & tối ưu</div>' : ''}${idx === 9 ? '<div class="nav-sep">Hỗ trợ</div>' : ''}
+      ${NAV.filter(([k]) => VIEWS[k]).map(([k, i, l]) => `${k === 'policy' ? '<div class="nav-sep">Chính sách & giá</div>' : ''}${k === 'profit' ? '<div class="nav-sep">Phân tích & tối ưu</div>' : ''}${k === 'assistant' ? '<div class="nav-sep">Hỗ trợ</div>' : ''}
       <a href="#/${k}" class="${k === page ? 'active' : ''}">${ic(i)}${l}${k === 'alerts' && n ? `<span class="cnt">${n}</span>` : ''}</a>`).join('')}
     </nav>
     <div class="upgrade">${ic('crown')}<b>Nâng cấp gói Pro</b><p class="small muted">Kết nối API sàn, tự động cập nhật chính sách và dữ liệu theo lịch.</p>
@@ -1399,4 +1403,3 @@ VIEWS.history = () => {
     <div class="small muted">${esc(d.group)} · ${esc(d.change)} · hiệu lực ${fdate(d.effective)}</div></div></div>`; }).join('')}</div></section>`;
 };
 
-route();

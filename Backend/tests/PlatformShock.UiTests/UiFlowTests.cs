@@ -204,6 +204,32 @@ public class UiFlowTests : IAsyncLifetime
 
         // ---- Chính sách: so sánh + AI trích xuất + xác nhận áp dụng ----
         // Thư viện chính sách: tổng quan 3 nhóm phí → phí theo ngành (tra cứu cấp 3) → thay đổi & ảnh hưởng → so sánh chi tiết
+        // ---- Tính giá: sàn → shop → chính sách sắp diễn ra → sửa hàng loạt / xác nhận → đề xuất giá ----
+        await Visit("pricing", "Chính sách sắp diễn ra");
+        await Expect("Còn ");
+        await _page.Locator("#pr-shop").SelectOptionAsync(new SelectOptionValue { Label = "TUI-SHO-002 · TUI shop 2 (Mall)" });
+        await Expect("Bước 4. Bảng tổng hợp SKU (5)");
+        Assert.True(await _page.Locator("th", new() { HasText = "PiShip" }).IsVisibleAsync());
+        await _page.GetByLabel("Chọn tất cả SKU chưa xác nhận").CheckAsync();
+        await _page.Locator("#pr-n").Filter(new() { HasText = "5" }).WaitForAsync();
+        await _page.FillAsync("#pr-aff", "2");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Áp dụng cho SKU chưa xác nhận" }).ClickAsync();
+        await Toast("Đã cập nhật 5 SKU");
+        await _page.GetByLabel("Xác nhận NGB-SRM-01").ClickAsync();
+        await Toast("Đã xác nhận 1 SKU");
+        await _page.GetByLabel("Chọn tất cả SKU chưa xác nhận").CheckAsync();
+        await _page.Locator("#pr-n").Filter(new() { HasText = "4" }).WaitForAsync();
+        await _page.SelectOptionAsync("#pr-vou", "yes");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Áp dụng cho SKU chưa xác nhận" }).ClickAsync();
+        await Toast("Đã cập nhật 4 SKU");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Giao diện 2 – Đề xuất giá bán mới" }).ClickAsync();
+        await Expect("Đề xuất giá bán mới (1 SKU đã xác nhận)");
+        await _page.GetByLabel("Tỷ lệ mong muốn NGB-SRM-01").FillAsync("3");
+        await _page.GetByLabel("Tỷ lệ mong muốn NGB-SRM-01").DispatchEventAsync("change");
+        await _page.Locator("td b").Filter(new() { HasTextRegex = new System.Text.RegularExpressions.Regex("đ$") }).Last.WaitForAsync();
+        await Expect("(+");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Giao diện 1 – Tính phí & xác nhận SKU" }).ClickAsync();
+
         await Visit("policy", "Phí chung khi đơn hàng phát sinh");
         await Expect("Phí dịch vụ (không bắt buộc)");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Phí theo ngành hàng" }).ClickAsync();

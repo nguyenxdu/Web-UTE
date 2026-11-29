@@ -122,6 +122,7 @@ app.MapDataEndpoints();
 app.MapSkuEndpoints();
 app.MapPolicyEndpoints();
 app.MapLibraryEndpoints();
+app.MapPricingEndpoints();
 app.MapAnalysisEndpoints();
 app.MapAlertEndpoints();
 app.MapReportEndpoints();

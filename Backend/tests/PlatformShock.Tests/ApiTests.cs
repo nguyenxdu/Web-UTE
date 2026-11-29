@@ -546,6 +546,60 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         Assert.All(mine, r => Assert.True(r.GetProperty("mine").GetBoolean()));
     }
 
+    [Fact]
+    public async Task Pricing_ContextTable_BulkEditSkipsConfirmed_Confirm_Suggest_FromSim()
+    {
+        var c = await Register(company: "Công ty GIA");
+        var shops = await Json(await c.PutAsJsonAsync("/api/company/shops", new
+        {
+            shops = new object[] { new { platform = "SHO", name = "GIA Mall", type = "mall", industries = new[] { "NGB" } }, new { platform = "TTK", name = "GIA TikTok", industries = new[] { "NGA", "NGB" } } },
+        }));
+        await Json(await c.PostAsync("/api/data/sample", null));
+        var sho = shops[0].GetProperty("id").GetInt32();
+
+        var ctx = await Json(await c.GetAsync("/api/pricing/context?platform=SHO"));
+        Assert.Single(ctx.GetProperty("shops").EnumerateArray());
+        Assert.Equal(JsonValueKind.Number, ctx.GetProperty("upcoming").GetProperty("daysLeft").ValueKind);
+        Assert.Contains(ctx.GetProperty("columns").EnumerateArray(), x => x.GetProperty("key").GetString() == "piship");
+
+        // Bảng SKU của shop theo chính sách sắp diễn ra (shop Shopee duy nhất nhận cả 10 SKU), phí hạ tầng 3.000đ, Mall có phụ phí danh mục
+        var t = await Json(await c.GetAsync($"/api/pricing?shopId={sho}&which=next"));
+        Assert.Equal(10, t.GetProperty("totalSkus").GetInt32());
+        Assert.True(t.GetProperty("mallPremium").GetDouble() > 0);
+        var srm = t.GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("sku").GetString() == "NGB-SRM-01");
+        Assert.Equal(3000, srm.GetProperty("fees").GetProperty("infra").GetDouble());
+        Assert.True(srm.GetProperty("profitAfter").GetDouble() < srm.GetProperty("profitBefore").GetDouble());
+        Assert.False(srm.GetProperty("confirmed").GetBoolean());
+
+        // Xác nhận 1 SKU → khóa; sửa SKU đã khóa → 409; sửa hàng loạt chỉ áp cho SKU chưa xác nhận
+        await Json(await c.PostAsJsonAsync("/api/pricing/confirm", new { shopId = sho, which = "next", skus = new[] { "NGB-SRM-01" } }));
+        Assert.Equal(HttpStatusCode.Conflict, (await c.PutAsJsonAsync($"/api/pricing/{sho}/NGB-SRM-01?which=next", new { affiliatePct = 0.05 })).StatusCode);
+        var bulk = await Json(await c.PostAsJsonAsync("/api/pricing/bulk", new { shopId = sho, which = "next", affiliatePct = 0.03, voucherOn = true }));
+        Assert.Equal(9, bulk.GetProperty("updated").GetInt32());
+        Assert.Equal(1, bulk.GetProperty("skipped").GetInt32());
+        t = await Json(await c.GetAsync($"/api/pricing?shopId={sho}&which=next"));
+        var rows = t.GetProperty("rows").EnumerateArray().ToList();
+        var locked = rows.Single(r => r.GetProperty("sku").GetString() == "NGB-SRM-01");
+        Assert.Equal(0, locked.GetProperty("affiliatePct").GetDouble());
+        Assert.All(rows.Where(r => r.GetProperty("sku").GetString() != "NGB-SRM-01"), r => Assert.True(r.GetProperty("voucherOn").GetBoolean()));
+        Assert.Equal(locked.GetProperty("profitAfter").GetDouble(), srm.GetProperty("profitAfter").GetDouble(), 3); // LN đã lưu khi xác nhận
+
+        // Giao diện 2: tỷ lệ mong muốn +3% → LN mục tiêu = LN thay đổi × 1,03; giá đề xuất > giá hiện tại
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync($"/api/pricing/{sho}/NGB-KCN-03/target?which=next", new { targetPct = 0.03 })).StatusCode);
+        var sug = await Json(await c.PutAsJsonAsync($"/api/pricing/{sho}/NGB-SRM-01/target?which=next", new { targetPct = 0.03 }));
+        Assert.Equal(sug.GetProperty("profitAfter").GetDouble() * 1.03, sug.GetProperty("targetProfit").GetDouble(), 3);
+        Assert.True(sug.GetProperty("suggestedPrice").GetDouble() > sug.GetProperty("price").GetDouble());
+
+        // Mô phỏng → Xác nhận: lưu kết quả mô phỏng, trạng thái đã xác nhận, nguồn "sim"
+        var sim = await Json(await c.PostAsJsonAsync("/api/pricing/from-sim", new { shopId = sho, sku = "NGB-KCN-03", which = "next", profit = 14550, price = 200000, simJson = "{\"roas\":8}" }));
+        Assert.True(sim.GetProperty("confirmed").GetBoolean());
+        Assert.Equal("sim", sim.GetProperty("source").GetString());
+        Assert.Equal(14550, sim.GetProperty("profitAfter").GetDouble());
+
+        // Mở khóa
+        Assert.Equal(2, (await Json(await c.PostAsJsonAsync("/api/pricing/unconfirm", new { shopId = sho, which = "next" }))).GetProperty("unlocked").GetInt32());
+    }
+
     // ---------------- Giai đoạn 3: chính sách ----------------
 
     [Fact]

@@ -205,6 +205,66 @@ public class AnalysisTests
     public void SkuStatus_ChangeRateFormula() =>
         Assert.Equal(-0.112, SkuStatus.ChangeRate(58.56, 52.0), 3); // [(LN sau − LN trước) / LN trước]
 
+    // ---- Tính giá (PricingEngine) ----
+    static FeeSet PFee(double comm, double pay, double fix) => new() { Commission = new() { ["*"] = comm }, Payment = pay, Fixed = fix };
+
+    [Fact]
+    public void Pricing_ShopeeFeeLines_MatchSpec()
+    {
+        // Giá 200.000, phí giao dịch 6%, phí cố định 12%, hạ tầng 3.000, Voucher Xtra 5,5% (11.000 < 50.000), PiShip 2.700, GTGT 1%, TNCN 0,5%
+        var f = PricingEngine.Fees("SHO", 200_000, PFee(0.12, 0.06, 3000), "NGA", false, 0, new PricingOptions(0.02, true));
+        Assert.Equal(12_000, f.Lines["trans"], 6);
+        Assert.Equal(24_000, f.Lines["commission"], 6);
+        Assert.Equal(3_000, f.Lines["infra"], 6);
+        Assert.Equal(4_000, f.Lines["affiliate"], 6);
+        Assert.Equal(11_000, f.Lines["voucher"], 6);
+        Assert.Equal(2_700, f.Lines["piship"], 6);
+        Assert.Equal(2_000, f.Lines["vat"], 6);
+        Assert.Equal(1_000, f.Lines["pit"], 6);
+        Assert.Equal(59_700, f.Total, 6);
+    }
+
+    [Fact]
+    public void Pricing_VoucherCappedAt50k_AndTikTokOrderFee_AndLazadaColumns()
+    {
+        var tt = PricingEngine.Fees("TTK", 2_000_000, PFee(0.08, 0.05, 0), "NGA", false, 0, new PricingOptions(0, true));
+        Assert.Equal(50_000, tt.Lines["voucher"], 6);          // MIN(2.000.000 × 5%; 50.000)
+        Assert.Equal(3_000, tt.Lines["order"], 6);              // phí xử lý đơn mặc định
+        var lz = PricingEngine.Fees("LAZ", 100_000, PFee(0.04, 0.06, 3000), "NGA", false, 0, new PricingOptions(0.1, true));
+        Assert.Equal(["trans", "commission", "infra"], lz.Lines.Keys.ToArray()); // Lazada không có affiliate/voucher/thuế
+        Assert.Equal(13_000, lz.Total, 6);
+        // Shop Mall: cộng chênh lệch Mall – thường của danh mục
+        var mall = PricingEngine.Fees("SHO", 100_000, PFee(0.10, 0.06, 0), "NGA", true, 0.03, new PricingOptions());
+        Assert.Equal(13_000, mall.Lines["commission"], 6);
+    }
+
+    [Fact]
+    public void Pricing_ProfitAfter_IsCurrentMinusExtraFees()
+    {
+        var s = Srm(); // giá 200.000, vốn 100.000, đóng gói 5.000, ship 8.000, QC 12.000, voucher 6.000
+        var pol = new PlatformPolicy { Platform = "SHO", Current = PFee(0.10, 0.06, 0), Next = PFee(0.13, 0.06, 3000) };
+        var r = PricingEngine.Compute("SHO", s, 200_000, pol, "next", false, 0, new PricingOptions());
+        // Phí hiện tại = 12.000 + 20.000 + 0 + 2.700 + 2.000 + 1.000 = 37.700 → LN hiện tại = 200.000 − 131.000 − 37.700
+        Assert.Equal(31_300, r.ProfitBefore, 6);
+        // Phí mới tăng 6.000 (hoa hồng) + 3.000 (hạ tầng) → LN sau = 31.300 − 9.000
+        Assert.Equal(22_300, r.ProfitAfter, 6);
+    }
+
+    [Fact]
+    public void Pricing_SuggestedPrice_Formula()
+    {
+        // Ví dụ tài liệu: LN sau thay đổi 40.000, mong muốn +3% → LN mục tiêu 41.200
+        var fees = new PricingFees([], 0, 0.20, 3000);
+        var (target, price) = PricingEngine.Suggest(40_000, 0.03, 100_000, fees);
+        Assert.Equal(41_200, target, 6);
+        Assert.Equal((41_200 + 100_000 + 3000) / 0.8, price!.Value, 6);
+        // Tỷ lệ mong muốn 0% → giá đề xuất đúng bằng giá hiện tại (công thức nhất quán)
+        var s = Srm();
+        var pol = new PlatformPolicy { Platform = "TTK", Current = PFee(0.09, 0.04, 0), Next = PFee(0.09, 0.05, 0) };
+        var r = PricingEngine.Compute("TTK", s, 200_000, pol, "next", false, 0, new PricingOptions(0.05, true));
+        Assert.Equal(200_000, PricingEngine.Suggest(r.ProfitAfter, 0, PricingEngine.OwnCost(s, "TTK"), r.New).Price!.Value, 3);
+    }
+
     [Theory]
     [InlineData("SKU nào sẽ bị lỗ?", "lỗ")]
     [InlineData("Nên ưu tiên bán sàn nào?", "thứ tự ưu tiên")]

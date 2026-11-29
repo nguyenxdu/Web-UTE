@@ -45,8 +45,8 @@ public static class SeedData
             new PlatformPolicy
             {
                 CompanyId = c.Id, Platform = Shopee,
-                Current = Fee(0.10, 0.10, 0.05, 0.03, 0),
-                Next = Fee(0.12, 0.13, 0.05, 0.03, 3000, 0.12),
+                Current = Fee(0.10, 0.10, 0.06, 0.02, 0),   // phí xử lý giao dịch Shopee 6%
+                Next = Fee(0.12, 0.13, 0.06, 0.02, 3000, 0.12),
                 Effective = D(1, 12, 2026), Announced = D(5, 11, 2026),
                 Shipping = "Hỗ trợ phí ship qua gói Freeship Xtra (6%, tối đa 50.000đ/sp)",
                 Returns = "Trả hàng 15 ngày, người bán chịu phí ship hoàn nếu lỗi sản phẩm",

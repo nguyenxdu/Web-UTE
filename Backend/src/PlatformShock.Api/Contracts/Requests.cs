@@ -76,6 +76,21 @@ public sealed record SkuLinkRequest(
     [property: Range(0, int.MaxValue)] int? Stock = null,
     [property: Range(0, int.MaxValue)] int? Sold = null);
 
+// ---- Tính giá ----
+public sealed record PricingOptionUpdate([property: Range(0, 0.5, ErrorMessage = "Affiliate trong khoảng 0–50%")] double? AffiliatePct = null, bool? VoucherOn = null);
+
+/// <summary>Sửa hàng loạt / xác nhận: Skus null = mọi SKU của shop. Không bao giờ ảnh hưởng SKU đã xác nhận.</summary>
+public sealed record PricingBulkRequest(
+    int ShopId, [property: Required, RegularExpression("^(cur|next)$")] string Which, List<string>? Skus = null,
+    [property: Range(0, 0.5, ErrorMessage = "Affiliate trong khoảng 0–50%")] double? AffiliatePct = null, bool? VoucherOn = null);
+
+public sealed record PricingTargetRequest([property: Range(-0.9, 10, ErrorMessage = "Tỷ lệ mong muốn trong khoảng −90%…+1000%")] double TargetPct);
+
+/// <summary>Chốt kết quả mô phỏng cho một SKU → lưu vào trang Tính giá, trạng thái đã xác nhận (khóa).</summary>
+public sealed record PricingFromSimRequest(
+    int ShopId, [property: Required] string Sku, [property: Required, RegularExpression("^(cur|next)$")] string Which,
+    [property: Range(-1e9, 1e9)] double Profit, [property: Range(0, 1e12)] double Price, [property: MaxLength(20_000)] string? SimJson = null);
+
 // ---- Chính sách (B6–B8) ----
 public sealed record PolicyExtractRequest([property: Required, MinLength(10), MaxLength(50_000)] string Text);
 

@@ -54,13 +54,13 @@ Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ l
 - [x] **LIB-5** Tổng quan so sánh chính sách giữa các sàn theo **phí chung, phí dịch vụ, phí riêng ngành hàng**.
 
 ## 6. NỘI DUNG – Tính giá
-- [ ] **PRC-1** Bước 1 chọn sàn → Bước 2 chọn gian hàng (xổ xuống shop của sàn) → Bước 3 ngành hàng & chọn chính sách (**Chính sách hiện tại – Đang áp dụng** / **Chính sách sắp diễn ra – Còn N ngày**) → Bước 4 bảng tổng hợp SKU của shop.
-- [ ] **PRC-2** Cột theo sàn – **TikTok Shop**: phí giao dịch, phí hoa hồng (theo ngành), phí xử lý đơn 3.000đ, Affiliate/KOC (mặc định 0%, sửa được), Voucher Extra (Có/Không: MIN(DT×5%; 50.000đ)), Thuế GTGT 1%, Thuế TNCN 0,5%, LN sau thay đổi.
-- [ ] **PRC-3** **Shopee**: phí xử lý giao dịch 6%, phí cố định (theo ngành & loại shop Thường/Mall), phí hạ tầng 3.000đ/đơn, Affiliate, Voucher Xtra (5,5%, tối đa 50.000đ), PiShip 2.700đ/đơn, Thuế GTGT 1%, TNCN 0,5%.
-- [ ] **PRC-4** **Lazada**: phí xử lý đơn hàng, phí cố định (theo ngành & loại shop), phí hạ tầng 3.000đ/đơn.
-- [ ] **PRC-5** LN sau thay đổi = LN hiện tại − tổng phí phát sinh thêm + tổng phí được giảm.
-- [ ] **PRC-6** Xác nhận SKU: trạng thái Chưa xác nhận / Đã xác nhận; sửa phí tùy chọn; **sửa hàng loạt** SKU chưa xác nhận (không ảnh hưởng SKU đã xác nhận); xác nhận → khóa; lưu LN sau thay đổi sang giao diện 2.
-- [ ] **PRC-7** Giao diện 2 – Đề xuất giá bán mới: LN mục tiêu = LN thay đổi × (1 + tỷ lệ mong muốn); Giá đề xuất = (LN mục tiêu + tổng chi phí cố định) / (1 − tổng tỷ lệ phí theo giá bán).
+- [x] **PRC-1** Bước 1 chọn sàn → Bước 2 chọn gian hàng (xổ xuống shop của sàn) → Bước 3 ngành hàng & chọn chính sách (**Chính sách hiện tại – Đang áp dụng** / **Chính sách sắp diễn ra – Còn N ngày**) → Bước 4 bảng tổng hợp SKU của shop.
+- [x] **PRC-2** Cột theo sàn – **TikTok Shop**: phí giao dịch, phí hoa hồng (theo ngành), phí xử lý đơn 3.000đ, Affiliate/KOC (mặc định 0%, sửa được), Voucher Extra (Có/Không: MIN(DT×5%; 50.000đ)), Thuế GTGT 1%, Thuế TNCN 0,5%, LN sau thay đổi.
+- [x] **PRC-3** **Shopee**: phí xử lý giao dịch 6%, phí cố định (theo ngành & loại shop Thường/Mall), phí hạ tầng 3.000đ/đơn, Affiliate, Voucher Xtra (5,5%, tối đa 50.000đ), PiShip 2.700đ/đơn, Thuế GTGT 1%, TNCN 0,5%.
+- [x] **PRC-4** **Lazada**: phí xử lý đơn hàng, phí cố định (theo ngành & loại shop), phí hạ tầng 3.000đ/đơn.
+- [x] **PRC-5** LN sau thay đổi = LN hiện tại − tổng phí phát sinh thêm + tổng phí được giảm.
+- [x] **PRC-6** Xác nhận SKU: trạng thái Chưa xác nhận / Đã xác nhận; sửa phí tùy chọn; **sửa hàng loạt** SKU chưa xác nhận (không ảnh hưởng SKU đã xác nhận); xác nhận → khóa; lưu LN sau thay đổi sang giao diện 2.
+- [x] **PRC-7** Giao diện 2 – Đề xuất giá bán mới: LN mục tiêu = LN thay đổi × (1 + tỷ lệ mong muốn); Giá đề xuất = (LN mục tiêu + tổng chi phí cố định) / (1 − tổng tỷ lệ phí theo giá bán).
 
 ## 7. NỘI DUNG – Mô phỏng
 - [ ] **SIM-1** Máy tính lợi nhuận/đơn kiểu adtek: chọn sàn, cửa hàng tiêu chuẩn / Mall, hộ cá nhân / công ty, danh mục; đặt hàng (giá bán, số mặt hàng/đơn, voucher, phí ship người mua trả); chi phí (giá vốn, đóng gói, ROAS, hoa hồng liên kết, tỷ lệ hoàn, chi phí đơn hoàn, chi phí khác, lãi mục tiêu); phí thị trường (phí cố định, phí giao dịch, phí mỗi đơn, thuế khấu trừ, Voucher Xtra, đặt lại mặc định).
