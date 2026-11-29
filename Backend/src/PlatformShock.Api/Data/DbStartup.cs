@@ -13,7 +13,7 @@ namespace PlatformShock.Api.Data;
 public static class DbStartup
 {
     /// <summary>Tăng số này mỗi khi entity/bảng thay đổi.</summary>
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     public static bool IsSqlite(IConfiguration cfg) =>
         string.Equals(cfg["Database:Provider"], "sqlite", StringComparison.OrdinalIgnoreCase);

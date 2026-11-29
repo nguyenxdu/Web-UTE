@@ -47,11 +47,11 @@ Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ l
 - [x] **SKU-4** Hai chế độ hiển thị: **Danh mục SKU tổng hợp** (mỗi sản phẩm 1 dòng) và **SKU theo gian hàng** (giá bán, tồn kho, mã trên sàn riêng từng shop).
 
 ## 5. NỘI DUNG – Thư viện chính sách (Policy Hub)
-- [ ] **LIB-1** Bảng phí cố định theo danh mục cấp 1: Shopee, Shopee Mall, TikTok Shop, TikTok Mall, Lazada, LazMall (+ ghi chú nguồn/ngày áp dụng).
-- [ ] **LIB-2** Phân loại phí: **Phí bắt buộc** (phí riêng theo ngành hàng/SKU; phí chung khi phát sinh đơn) và **Phí không bắt buộc** (gói dịch vụ, tiếp thị liên kết, ads…).
-- [ ] **LIB-3** Phí theo ngành hàng chi tiết tới **danh mục cấp 3** (VD `11424 Điện tử > Âm thanh > Âm thanh tại nhà > Dàn âm thanh tại gia 14,60%`) – tìm kiếm theo mã/tên.
-- [ ] **LIB-4** Biết chính sách **hiện tại / đang thay đổi / sắp thay đổi** và **ảnh hưởng tới SKU đang kinh doanh**.
-- [ ] **LIB-5** Tổng quan so sánh chính sách giữa các sàn theo **phí chung, phí dịch vụ, phí riêng ngành hàng**.
+- [x] **LIB-1** Bảng phí cố định theo danh mục cấp 1: Shopee, Shopee Mall, TikTok Shop, TikTok Mall, Lazada, LazMall (+ ghi chú nguồn/ngày áp dụng).
+- [x] **LIB-2** Phân loại phí: **Phí bắt buộc** (phí riêng theo ngành hàng/SKU; phí chung khi phát sinh đơn) và **Phí không bắt buộc** (gói dịch vụ, tiếp thị liên kết, ads…).
+- [x] **LIB-3** Phí theo ngành hàng chi tiết tới **danh mục cấp 3** (VD `11424 Điện tử > Âm thanh > Âm thanh tại nhà > Dàn âm thanh tại gia 14,60%`) – tìm kiếm theo mã/tên.
+- [x] **LIB-4** Biết chính sách **hiện tại / đang thay đổi / sắp thay đổi** và **ảnh hưởng tới SKU đang kinh doanh**.
+- [x] **LIB-5** Tổng quan so sánh chính sách giữa các sàn theo **phí chung, phí dịch vụ, phí riêng ngành hàng**.
 
 ## 6. NỘI DUNG – Tính giá
 - [ ] **PRC-1** Bước 1 chọn sàn → Bước 2 chọn gian hàng (xổ xuống shop của sàn) → Bước 3 ngành hàng & chọn chính sách (**Chính sách hiện tại – Đang áp dụng** / **Chính sách sắp diễn ra – Còn N ngày**) → Bước 4 bảng tổng hợp SKU của shop.

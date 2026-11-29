@@ -506,6 +506,46 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         Assert.All(o.GetProperty("latestPolicies").EnumerateArray(), p => Assert.StartsWith("https://", p.GetProperty("sourceUrl").GetString()));
     }
 
+    [Fact]
+    public async Task Library_CategoryMatrix_FeeGroups_ChangesAffectingMySkus_Search()
+    {
+        var c = await Demo();
+        var o = await Json(await c.GetAsync("/api/library/overview"));
+        // Bảng 17 danh mục cấp 1 × 6 cột; Vẻ đẹp Shopee 17%, Lazada 3,3–4,4%; đánh dấu danh mục của tôi
+        Assert.Equal(6, o.GetProperty("columns").GetArrayLength());
+        var rows = o.GetProperty("matrix").EnumerateArray().ToList();
+        Assert.Equal(17, rows.Count);
+        var beauty = rows.Single(r => r.GetProperty("category").GetString() == "Vẻ đẹp");
+        Assert.True(beauty.GetProperty("mine").GetBoolean());
+        Assert.Equal(0.17, beauty.GetProperty("cells")[0].GetProperty("max").GetDouble(), 6);
+        Assert.Equal(0.18, beauty.GetProperty("cells")[0].GetProperty("nextMax").GetDouble(), 6); // sắp tăng
+        Assert.Equal(0.044, beauty.GetProperty("cells")[4].GetProperty("max").GetDouble(), 6);
+
+        // 3 nhóm phí: phí chung (bắt buộc), phí riêng ngành hàng (bắt buộc), phí dịch vụ (không bắt buộc)
+        var groups = o.GetProperty("groups").EnumerateArray().ToList();
+        Assert.Equal(["general", "category", "service"], groups.Select(g => g.GetProperty("key").GetString()!).ToArray());
+        Assert.False(groups[2].GetProperty("mandatory").GetBoolean());
+        var ngb = groups[1].GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("name").GetString()!.Contains("NGB"));
+        var shoCell = ngb.GetProperty("cells")[0];
+        Assert.True(shoCell.GetProperty("changed").GetBoolean()); // Mỹ phẩm Shopee 10% → 13%
+        Assert.Equal(0.13, shoCell.GetProperty("next").GetDouble(), 6);
+
+        // Thay đổi: sắp hiệu lực trước, kèm số SKU của tôi bị ảnh hưởng
+        var changes = o.GetProperty("changes").EnumerateArray().ToList();
+        Assert.Equal("upcoming", changes[0].GetProperty("status").GetString());
+        var beautyCat = changes.Single(x => x.GetProperty("kind").GetString() == "category" && x.GetProperty("title").GetString() == "Phí cố định Vẻ đẹp");
+        Assert.Equal(5, beautyCat.GetProperty("affectedSkus").GetInt32());   // 5 SKU mỹ phẩm bán trên Shopee
+        Assert.True(o.GetProperty("summary").GetProperty("affectedSkus").GetInt32() > 0);
+
+        // Tìm tới danh mục cấp 3 theo mã hoặc tên
+        var hit = (await Json(await c.GetAsync("/api/library/categories?q=11424&status=current"))).EnumerateArray().Single();
+        Assert.Equal("Điện tử > Âm thanh > Âm thanh tại nhà > Dàn âm thanh tại gia", hit.GetProperty("path").GetString());
+        Assert.Equal(0.146, hit.GetProperty("maxRate").GetDouble(), 6);
+        var mine = (await Json(await c.GetAsync("/api/library/categories?mine=true&level=3"))).EnumerateArray().ToList();
+        Assert.NotEmpty(mine);
+        Assert.All(mine, r => Assert.True(r.GetProperty("mine").GetBoolean()));
+    }
+
     // ---------------- Giai đoạn 3: chính sách ----------------
 
     [Fact]

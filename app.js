@@ -80,7 +80,7 @@ const ui = {
   authTab: 'login', authBusy: false, cfg: null,
   impactPlat: 'ALL', impactInd: 'ALL', impactSort: 'delta',
   cmpSku: null, cmpWhich: 'next',
-  polPlats: ['SHO', 'TTK', 'LAZ'], polGroups: POLICY_GROUPS.slice(0, 3), polInd: null, polPrice: 200000, polTab: 'compare', polDoc: null,
+  polPlats: ['SHO', 'TTK', 'LAZ'], polGroups: POLICY_GROUPS.slice(0, 3), polInd: null, polPrice: 200000, polTab: 'overview', catQ: '', catPlat: 'ALL', catType: '', catLevel: '', catMine: false, polDoc: null,
   simSku: null, simPlat: 'SHO', simPick: null, elastic: -1.3, wi: { price: 0, voucher: 0, ads: 0, fee: 0 },
   adsBudget: 60000000, promoBudget: 30000000, capacity: 400,
   dPeriod: '30d', dFrom: '', dTo: '', dPlat: 'ALL', dShops: [], dInd: 'ALL', dChart: 'revenue', dSkuAll: false,
@@ -94,7 +94,7 @@ const NAV = [
   ['dashboard', 'layout-dashboard', 'Tổng quan'],
   ['business', 'building-2', 'Quản lý doanh nghiệp'],
   ['sku', 'package', 'Quản lý SKU'],
-  ['policy', 'scale', 'So sánh chính sách'],
+  ['policy', 'library', 'Thư viện chính sách'],
   ['profit', 'trending-up', 'Phân tích lợi nhuận'],
   ['simulate', 'flask-conical', 'Mô phỏng chiến lược'],
   ['allocate', 'git-fork', 'Phân bổ đa sàn'],
@@ -107,7 +107,7 @@ const TITLES = {
   dashboard: ['Tổng quan kinh doanh', 'Baseline doanh thu & lợi nhuận đa sàn tháng gần nhất'],
   business: ['Quản lý doanh nghiệp', 'Thông tin công ty, ngành hàng và gian hàng trên các sàn'],
   sku: ['Quản lý SKU', 'Dữ liệu sản phẩm, chi phí, kho và chất lượng đơn đã chuẩn hóa'],
-  policy: ['So sánh chính sách đa sàn', 'Theo dõi, đọc hiểu và so sánh biểu phí Shopee · TikTok Shop · Lazada'],
+  policy: ['Thư viện chính sách (Policy Hub)', 'Chính sách hiện tại, thay đổi sắp diễn ra và so sánh phí Shopee · TikTok Shop · Lazada'],
   profit: ['Phân tích lợi nhuận', 'Tác động chính sách tới từng SKU và so sánh lợi nhuận giữa các sàn'],
   simulate: ['Mô phỏng chiến lược', 'AI thử các phương án và chọn chiến lược có lợi nhuận kỳ vọng cao nhất'],
   allocate: ['Phân bổ đa sàn', 'Đề xuất phân bổ tồn kho và ngân sách để tối đa lợi nhuận toàn gian hàng'],
@@ -1034,7 +1034,7 @@ MODALS.links = m => {
 
 // ---------- Policy (B6, B7 – TN1) ----------
 const POL_ST = { upcoming: ['warn', 'Sắp hiệu lực'], active: ['ok', 'Đang hiệu lực'], expired: ['grey', 'Đã thay thế'] };
-LOAD.policy = async () => {
+const loadPolicyOld = async () => {
   if (ui.polTab === 'lib') { D.docs = await api('/api/policies/docs'); return; }
   const inds = Object.keys(INDS());
   if (!ui.polInd || inds.indexOf(ui.polInd) < 0) ui.polInd = inds[0] || '*';
@@ -1068,8 +1068,8 @@ function extractionCard() {
     <p class="xs muted" style="margin-top:8px">Hãy đối chiếu với văn bản gốc. Sau khi xác nhận, biểu phí "sau thay đổi" của sàn được cập nhật và mọi phân tích tác động tính lại ngay.</p>
   </form>`;
 }
-VIEWS.policy = () => {
-  const tabs = `<div class="tabs"><button class="${ui.polTab === 'compare' ? 'on' : ''}" onclick="A.set('polTab','compare')">So sánh chính sách</button><button class="${ui.polTab === 'lib' ? 'on' : ''}" onclick="A.set('polTab','lib')">Thư viện chính sách</button></div>`;
+const viewPolicyOld = () => {
+  const tabs = policyTabs();
   if (ui.polTab === 'lib') {
     return `${tabs}<section class="card"><div class="card-h"><div class="title">${ic('library')}<h2>Thư viện chính sách</h2></div>
       <label class="btn btn-primary btn-sm">${ic('upload')} Tải lên văn bản chính sách<input type="file" hidden accept=".txt,.md,.docx" onchange="A.uploadPolicy(this)"></label></div>
@@ -1102,6 +1102,74 @@ VIEWS.policy = () => {
       : `<div class="card empty">Chọn ít nhất một sàn để so sánh</div>`}
     </div>
   </div>`;
+};
+// ---------- Thư viện chính sách (Policy Hub) ----------
+const POL_TABS = [['overview', 'Tổng quan so sánh'], ['category', 'Phí theo ngành hàng'], ['changes', 'Thay đổi & ảnh hưởng'], ['compare', 'So sánh chi tiết'], ['lib', 'Văn bản chính sách']];
+const policyTabs = () => `<div class="tabs">${POL_TABS.map(([k, l]) => `<button class="${ui.polTab === k ? 'on' : ''}" onclick="A.set('polTab','${k}')">${l}</button>`).join('')}</div>`;
+const rate = (a, b) => a == null ? '—' : (a === b || b == null) ? pct(a) : `${pct(a)} – ${pct(b)}`;
+LOAD.policy = async () => {
+  if (ui.polTab === 'compare' || ui.polTab === 'lib') return loadPolicyOld();
+  const jobs = [api('/api/library/overview').then(r => { D.libo = r; })];
+  if (ui.polTab === 'category') {
+    const p = new URLSearchParams({ q: ui.catQ });
+    if (ui.catPlat !== 'ALL') p.set('platform', ui.catPlat);
+    if (ui.catType) p.set('shopType', ui.catType);
+    if (ui.catLevel) p.set('level', ui.catLevel);
+    if (ui.catMine) p.set('mine', 'true');
+    jobs.push(api('/api/library/categories?' + p).then(r => { D.cats = r; }));
+  }
+  await Promise.all(jobs);
+};
+function feeCell(c) {
+  if (c.text != null) return `<td class="small">${esc(c.text || '—')}</td>`;
+  const f = c.unit === '%' ? pct : fmt;
+  const ref = c.refMin != null ? `<div class="xs muted">Tham khảo danh mục: ${rate(c.refMin, c.refMax)}</div>` : '';
+  return `<td class="nowrap">${f(c.current)}${c.changed ? ` → <b class="${c.next > c.current ? 'neg' : 'pos'}">${f(c.next)}</b><div class="xs muted">từ ${fdate(c.effective)}</div>` : ''}${ref}</td>`;
+}
+VIEWS.policy = () => {
+  if (ui.polTab === 'compare' || ui.polTab === 'lib') return viewPolicyOld();
+  const o = D.libo, s = o.summary;
+  const head = `${policyTabs()}
+    <div class="grid g4">
+      ${kpi('calendar-clock', 'Chính sách sắp thay đổi', s.upcoming, '<span class="muted">đã công bố, chưa hiệu lực</span>', 'warn')}
+      ${kpi('check-circle-2', 'Chính sách đang áp dụng', s.active, '<span class="muted">văn bản hiện hành</span>', 'ok')}
+      ${kpi('package-search', 'SKU của bạn bị ảnh hưởng', s.affectedSkus, '<span class="muted">bởi thay đổi sắp tới</span>', 'bad')}
+      ${kpi('tags', 'Danh mục bạn kinh doanh', o.myCategories.length, `<span class="muted small">${esc(o.myCategories.join(', '))}</span>`)}
+    </div>`;
+  if (ui.polTab === 'overview') return head + o.groups.map(g => `<section class="card"><div class="card-h"><div class="title">${ic(g.key === 'general' ? 'receipt' : g.key === 'category' ? 'tags' : 'sparkles')}<h2>${esc(g.label)}</h2></div>
+      <span class="badge ${g.mandatory ? 'bad' : 'grey'}">${g.mandatory ? 'Phí bắt buộc' : 'Phí không bắt buộc'}</span></div>
+    <div class="table-wrap"><table class="t"><tr><th>Khoản phí</th>${PKEYS.map(p => `<th>${plat(p)}</th>`).join('')}</tr>
+    ${g.rows.map(r => `<tr><td><div class="bold small">${esc(r.name)}</div><div class="xs muted">${esc(r.note)}</div></td>${r.cells.map(feeCell).join('')}</tr>`).join('') || '<tr><td colspan="4" class="empty">Chưa có dữ liệu</td></tr>'}
+    </table></div></section>`).join('')
+    + `<p class="xs muted">Giá trị "→" là mức sau thay đổi đã công bố. Phí riêng ngành hàng lấy theo biểu phí áp dụng cho ngành của bạn, kèm khoảng tham khảo của danh mục cấp 1.</p>`;
+
+  if (ui.polTab === 'changes') return head + `<section class="card"><div class="card-h"><div class="title">${ic('git-pull-request-arrow')}<h2>Chính sách đang và sắp thay đổi</h2></div><span class="small muted">Sắp hiệu lực trước · số SKU bạn đang bán bị ảnh hưởng</span></div>
+    <div class="table-wrap"><table class="t"><tr><th>Chính sách</th><th>Sàn</th><th>Nhóm</th><th>Thay đổi</th><th>Hiệu lực</th><th>Trạng thái</th><th class="num">SKU ảnh hưởng</th><th></th></tr>
+    ${o.changes.map(x => { const st = POL_ST[x.status] || POL_ST.active; return `<tr><td class="small bold">${esc(x.title)}</td><td>${plat(x.platform)}</td><td class="small">${esc(x.group)}</td><td class="small">${esc(x.change)}</td>
+      <td class="small nowrap">${fdate(x.effective)}${x.daysLeft != null ? `<div class="xs ${x.daysLeft <= 5 ? 'neg bold' : 'muted'}">còn ${x.daysLeft} ngày</div>` : ''}</td><td><span class="badge ${st[0]}">${st[1]}</span></td>
+      <td class="num">${x.affectedSkus ? `<b class="${x.status === 'upcoming' ? 'neg' : ''}">${x.affectedSkus}</b>` : '<span class="muted">0</span>'}</td>
+      <td class="nowrap">${x.affectedSkus && x.status === 'upcoming' ? `<a class="btn btn-soft btn-sm" href="#/profit">Xem tác động</a>` : ''}${x.sourceUrl ? `<a class="icon-btn" href="${esc(x.sourceUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Nguồn">${ic('external-link')}</a>` : ''}</td></tr>`; }).join('')}
+    </table></div></section>`;
+
+  // Phí theo ngành hàng: bảng cấp 1 + tra cứu chi tiết tới cấp 3
+  const cols = o.columns;
+  return head + `<section class="card"><div class="card-h"><div class="title">${ic('table-2')}<div><h2>Phí cố định theo danh mục sản phẩm</h2><p class="small muted">Mức tham khảo theo danh mục cấp 1 – danh mục bạn kinh doanh được tô sáng.</p></div></div></div>
+    <div class="table-wrap"><table class="t"><tr><th>Danh mục</th>${cols.map(c => `<th class="${c.platform}">${esc(c.label)}</th>`).join('')}</tr>
+    ${o.matrix.map(r => `<tr class="${r.mine ? 'hl' : ''}"><td class="small bold">${esc(r.category)}${r.mine ? ' <span class="badge">Của bạn</span>' : ''}</td>${r.cells.map(c => `<td class="small nowrap">${rate(c.min, c.max)}${c.nextMax != null ? `<div class="xs neg">→ ${rate(c.nextMin, c.nextMax)} từ ${fdate(c.nextEffective)}</div>` : ''}</td>`).join('')}</tr>`).join('')}
+    </table></div><p class="xs muted" style="margin-top:8px">${esc(o.note)}</p></section>
+  <section class="card"><div class="card-h"><div class="title">${ic('search')}<div><h2>Tra cứu phí chi tiết theo danh mục (tới cấp 3)</h2><p class="small muted">Sàn cập nhật biểu phí tới cấp sản phẩm rất nhỏ – tìm theo mã danh mục hoặc tên.</p></div></div></div>
+    <div class="grid g5" style="margin-bottom:12px">
+      <div class="field"><label for="cat-q">Mã / tên danh mục</label><input class="input" id="cat-q" placeholder="VD: 11424 hoặc dàn âm thanh" value="${esc(ui.catQ)}" onchange="A.set('catQ',this.value)"></div>
+      <div class="field"><label for="cat-plat">Sàn</label><select class="input" id="cat-plat" onchange="A.set('catPlat',this.value)"><option value="ALL">Tất cả sàn</option>${PKEYS.map(p => `<option value="${p}" ${ui.catPlat === p ? 'selected' : ''}>${pname(p)}</option>`).join('')}</select></div>
+      <div class="field"><label for="cat-type">Loại shop</label><select class="input" id="cat-type" onchange="A.set('catType',this.value)"><option value="">Tất cả</option><option value="normal" ${ui.catType === 'normal' ? 'selected' : ''}>Shop thường</option><option value="mall" ${ui.catType === 'mall' ? 'selected' : ''}>Mall</option></select></div>
+      <div class="field"><label for="cat-level">Cấp danh mục</label><select class="input" id="cat-level" onchange="A.set('catLevel',this.value)"><option value="">Tất cả</option><option value="1" ${ui.catLevel === '1' ? 'selected' : ''}>Cấp 1</option><option value="3" ${ui.catLevel === '3' ? 'selected' : ''}>Cấp 3</option></select></div>
+      <label class="check" style="align-self:end;padding-bottom:10px"><input type="checkbox" ${ui.catMine ? 'checked' : ''} onchange="A.set('catMine',this.checked)"> Chỉ danh mục của tôi</label>
+    </div>
+    <div class="table-wrap" style="max-height:520px"><table class="t"><tr><th>Mã</th><th>Danh mục</th><th>Sàn</th><th>Loại shop</th><th class="num">Phí</th><th>Hiệu lực</th><th>Trạng thái</th></tr>
+    ${D.cats.map(r => `<tr class="${r.mine ? 'hl' : ''}"><td class="small">${esc(r.code)}</td><td><div class="small bold">${esc(r.path)}</div>${r.level > 1 ? `<div class="xs muted">${esc(r.level1)} · cấp ${r.level}${r.note ? ' · ' + esc(r.note) : ''}</div>` : ''}</td>
+      <td>${plat(r.platform)}</td><td class="small">${SHOP_TYPE[r.shopType]}</td><td class="num bold">${rate(r.minRate, r.maxRate)}</td><td class="small nowrap">${fdate(r.effective)}</td>
+      <td>${r.status === 'upcoming' ? '<span class="badge warn">Sắp hiệu lực</span>' : '<span class="badge ok">Đang áp dụng</span>'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Không tìm thấy danh mục phù hợp</td></tr>'}
+    </table></div></section>`;
 };
 AFTER.policy = () => { const g = $('#pol-grid'); if (g && innerWidth < 900) g.style.gridTemplateColumns = '1fr'; };
 

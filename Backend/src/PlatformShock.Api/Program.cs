@@ -81,6 +81,7 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await DbStartup.InitializeAsync(db, cfg, app.Logger);
+    await CategoryFeeSeed.EnsureAsync(db);
     if (scope.ServiceProvider.GetRequiredService<IOptions<AuthOptions>>().Value.SeedDemoUser)
         await scope.ServiceProvider.GetRequiredService<AccountService>().EnsureDemoUserAsync();
 }
@@ -120,6 +121,7 @@ app.MapCompanyEndpoints();
 app.MapDataEndpoints();
 app.MapSkuEndpoints();
 app.MapPolicyEndpoints();
+app.MapLibraryEndpoints();
 app.MapAnalysisEndpoints();
 app.MapAlertEndpoints();
 app.MapReportEndpoints();

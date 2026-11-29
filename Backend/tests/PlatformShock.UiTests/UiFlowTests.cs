@@ -203,9 +203,20 @@ public class UiFlowTests : IAsyncLifetime
         await Expect("Áo UI test");
 
         // ---- Chính sách: so sánh + AI trích xuất + xác nhận áp dụng ----
-        await Visit("policy", "Bảng so sánh theo tiêu chí");
+        // Thư viện chính sách: tổng quan 3 nhóm phí → phí theo ngành (tra cứu cấp 3) → thay đổi & ảnh hưởng → so sánh chi tiết
+        await Visit("policy", "Phí chung khi đơn hàng phát sinh");
+        await Expect("Phí dịch vụ (không bắt buộc)");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Phí theo ngành hàng" }).ClickAsync();
+        await Expect("Phí cố định theo danh mục sản phẩm");
+        await _page.FillAsync("#cat-q", "11424");
+        await _page.Locator("#cat-q").DispatchEventAsync("change");
+        await Expect("Điện tử > Âm thanh > Âm thanh tại nhà > Dàn âm thanh tại gia");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Thay đổi & ảnh hưởng" }).ClickAsync();
+        await Expect("Chính sách đang và sắp thay đổi");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "So sánh chi tiết" }).ClickAsync();
+        await Expect("Bảng so sánh theo tiêu chí");
         await Expect("Thấp nhất");
-        await _page.GetByRole(AriaRole.Button, new() { Name = "Thư viện chính sách" }).ClickAsync();
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Văn bản chính sách" }).ClickAsync();
         await Expect("P-SHO-2611");
         await _page.FillAsync("#pol-text", "Lazada thông báo tăng phí cố định ngành Thời trang từ 9% lên 11%, áp dụng từ ngày 01/02/2027.");
         await _page.GetByRole(AriaRole.Button, new() { Name = "AI đọc văn bản" }).ClickAsync();

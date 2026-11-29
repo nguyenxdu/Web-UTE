@@ -195,6 +195,27 @@ public class PolicyDoc
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>
+/// Phí cố định / hoa hồng theo danh mục sản phẩm của sàn – dữ liệu DÙNG CHUNG toàn hệ thống (Admin cập nhật).
+/// Level 1 = danh mục cấp 1 (khoảng phí); Path chi tiết tới cấp 3 (VD "Điện tử > Âm thanh > ... > Dàn âm thanh tại gia").
+/// Status: current (đang áp dụng) / upcoming (đã công bố, chưa hiệu lực).
+/// </summary>
+public class CategoryFee
+{
+    public int Id { get; set; }
+    public string Platform { get; set; } = "";
+    public string ShopType { get; set; } = ShopTypes.Normal;
+    public string Code { get; set; } = "";          // mã danh mục của sàn (VD 11424)
+    public int Level { get; set; } = 1;
+    public string Level1 { get; set; } = "";        // danh mục cấp 1 chuẩn
+    public string Path { get; set; } = "";          // đường dẫn đầy đủ tới danh mục
+    public double MinRate { get; set; }
+    public double MaxRate { get; set; }
+    public DateOnly? Effective { get; set; }
+    public string Status { get; set; } = "current";
+    public string Note { get; set; } = "";
+}
+
 /// <summary>Quyết định của người bán với đề xuất AI (Bước 13): ok / no.</summary>
 public class RecommendationDecision
 {
