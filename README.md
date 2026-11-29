@@ -23,6 +23,14 @@ Mở http://localhost:8080. Không cần cấu hình thêm: database PostgreSQL,
 
 **Tài khoản demo** (đã có dữ liệu mẫu): `demo@platformshock.ai` / `demo123`, hoặc bấm “Xem demo với dữ liệu mẫu”.
 
+**Tài khoản System Admin**: `admin@platformshock.ai` / `admin123` (đổi bằng biến `Auth__AdminEmail`, `Auth__AdminPassword` khi deploy) – 4 trang quản trị: Dashboard Admin, Quản lý chính sách, Người dùng & doanh nghiệp, Nhật ký hoạt động.
+
+**Nâng cấp từ bản cũ:** schema DB đã thay đổi (gian hàng, Tính giá, kho chính sách Admin…). Với database cũ, ứng dụng dừng và báo lỗi phiên bản schema – chạy `docker compose down -v` (xóa dữ liệu cũ) hoặc đặt `Database__ResetOnSchemaChange=true` để tự tạo lại.
+
+**Không có PostgreSQL/Docker?** Chạy bằng SQLite: `Database__Provider=sqlite ConnectionStrings__Default="Data Source=psai.db" dotnet run --project Backend/src/PlatformShock.Api --urls http://localhost:5080`. Test API tự dùng SQLite khi không kết nối được Postgres.
+
+Danh sách các thay đổi theo `FixEssueWeb.pdf`: [README_FIX_ISSUES.md](README_FIX_ISSUES.md).
+
 ## Dừng / xóa dữ liệu
 ```bash
 docker compose down        # dừng, giữ dữ liệu

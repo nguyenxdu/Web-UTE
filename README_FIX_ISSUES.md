@@ -1,7 +1,7 @@
 # Checklist sửa lỗi & bổ sung tính năng – theo `FixEssueWeb.pdf`
 
 Nguồn yêu cầu: [FixEssueWeb.pdf](FixEssueWeb.pdf) (31 trang). Mỗi nhóm issue được làm → chạy test → commit riêng.
-Ký hiệu: `[x]` đã xong và có test · `[ ]` chưa làm.
+Ký hiệu: `[x]` đã xong và có test. Trạng thái: **52/52 mục hoàn thành** – 69 test API/unit + 3 kịch bản giao diện (Edge) đều pass.
 
 > Hạ tầng phục vụ kiểm thử: thêm tùy chọn `Database__Provider=sqlite` để chạy app/test khi máy không có PostgreSQL
 > (mặc định vẫn là PostgreSQL). Test API tự chuyển sang SQLite nếu không kết nối được Postgres.
