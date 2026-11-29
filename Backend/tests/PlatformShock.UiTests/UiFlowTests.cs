@@ -161,7 +161,24 @@ public class UiFlowTests : IAsyncLifetime
         await _page.GetByLabel("Xóa file TUI-LAZ-001").ClickAsync();
         await Toast("Đã xóa file dữ liệu TUI-LAZ-001");
 
+        // Quản lý SKU: lọc sàn → shop, 2 chế độ hiển thị, liên kết SKU giữa các gian hàng
         await Visit("sku", "Danh mục sản phẩm (10)");
+        await _page.SelectOptionAsync("#sku-plat", "SHO");
+        await _page.Locator("#sku-shop").SelectOptionAsync(new SelectOptionValue { Label = "TUI-SHO-002 · TUI shop 2" });
+        await Expect("Danh mục sản phẩm (5)");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "SKU theo gian hàng" }).ClickAsync();
+        await Expect("Giá bán (shop)");
+        await _page.GetByLabel("Liên kết NGB-SRM-01").ClickAsync();
+        await Expect("đối chiếu sản phẩm giữa các gian hàng");
+        await _page.Locator("#l-shop").SelectOptionAsync(new SelectOptionValue { Label = "TUI-SHO-001 · TUI shop 1" });
+        await _page.FillAsync("#l-psku", "SHP-UI-01");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Lưu liên kết" }).ClickAsync();
+        await Toast("Đã liên kết SKU với gian hàng");
+        await Expect("SHP-UI-01");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Đóng" }).ClickAsync();
+        await _page.SelectOptionAsync("#sku-plat", "ALL");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Danh mục SKU tổng hợp" }).ClickAsync();
+        await Expect("Danh mục sản phẩm (10)");
         // Upload CSV mới → thêm 1 SKU
         var csv = "platform,sku,ten_san_pham,nganh,gia_ban,gia_von,so_luong_ban\nShopee,NGA-UI-01,Áo UI test,NGA,150000,70000,50\n";
         await _page.SetInputFilesAsync("#file", new FilePayload { Name = "ui.csv", MimeType = "text/csv", Buffer = Encoding.UTF8.GetBytes(csv) });

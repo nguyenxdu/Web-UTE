@@ -68,6 +68,14 @@ public sealed record SkuRequest(
     [property: Range(0, 1)] double CancelRate = 0,
     Dictionary<string, int>? Sold = null);
 
+/// <summary>Liên kết SKU nội bộ với listing trên một gian hàng (mã sản phẩm trên sàn, giá, tồn kho riêng của shop).</summary>
+public sealed record SkuLinkRequest(
+    int ShopId,
+    [property: MaxLength(100)] string? PlatformSku = null,
+    [property: Range(0, 1e12)] double? Price = null,
+    [property: Range(0, int.MaxValue)] int? Stock = null,
+    [property: Range(0, int.MaxValue)] int? Sold = null);
+
 // ---- Chính sách (B6–B8) ----
 public sealed record PolicyExtractRequest([property: Required, MinLength(10), MaxLength(50_000)] string Text);
 

@@ -347,6 +347,57 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Sku_FilterByPlatformAndShop_TwoModes_LinkAndExport()
+    {
+        var c = await Demo(); // 5 shop: SHO-001 (Thời trang), SHO-002 (Mỹ phẩm Mall), TTK-001, TTK-002, LAZ-001
+        var shops = (await Json(await c.GetAsync("/api/company/shops"))).EnumerateArray().ToList();
+        int Id(string code) => shops.Single(s => s.GetProperty("code").GetString() == code).GetProperty("id").GetInt32();
+
+        // Danh mục tổng hợp: mỗi SKU một dòng, kèm danh sách shop đang bán
+        var all = (await Json(await c.GetAsync("/api/skus"))).EnumerateArray().ToList();
+        Assert.Equal(10, all.Count);
+        var srm = all.Single(s => s.GetProperty("code").GetString() == "NGB-SRM-01");
+        Assert.Equal(["ABC-LAZ-001", "ABC-SHO-002", "ABC-TTK-002"], srm.GetProperty("shops").EnumerateArray().Select(x => x.GetString()!).ToArray());
+
+        // Lọc theo shop cụ thể → chỉ SKU của shop đó (shop Mỹ phẩm Shopee → 5 SKU mỹ phẩm)
+        var beauty = (await Json(await c.GetAsync($"/api/skus?shopId={Id("ABC-SHO-002")}"))).EnumerateArray().ToList();
+        Assert.Equal(5, beauty.Count);
+        Assert.All(beauty, s => Assert.Equal("NGB", s.GetProperty("industry").GetString()));
+        Assert.Equal(10, (await Json(await c.GetAsync("/api/skus?platform=SHO"))).GetArrayLength());
+
+        // SKU theo gian hàng: một sản phẩm xuất hiện ở nhiều shop (3 sàn) → 30 dòng; lọc sàn TTK → 10 dòng
+        Assert.Equal(30, (await Json(await c.GetAsync("/api/skus?mode=shop"))).GetArrayLength());
+        var ttk = (await Json(await c.GetAsync("/api/skus?mode=shop&platform=TTK&q=serum"))).EnumerateArray().Single();
+        Assert.Equal("ABC-TTK-002", ttk.GetProperty("shopCode").GetString());
+
+        // Liên kết SKU: thêm listing ở shop Shopee Thời trang với mã trên sàn + giá riêng → sản lượng tổng tính lại
+        var link = await Json(await c.PutAsJsonAsync("/api/skus/NGB-SRM-01/links", new { shopId = Id("ABC-SHO-001"), platformSku = "SHP-777", price = 210000, stock = 50, sold = 20 }));
+        Assert.Equal("SHP-777", link.GetProperty("platformSku").GetString());
+        var links = await Json(await c.GetAsync("/api/skus/NGB-SRM-01/links"));
+        Assert.Equal(4, links.GetProperty("links").GetArrayLength());
+        Assert.Equal(420 + 20, (await Json(await c.GetAsync("/api/skus/NGB-SRM-01"))).GetProperty("sold").GetProperty("SHO").GetInt32());
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/skus/NGB-SRM-01/links/{Id("ABC-SHO-001")}")).StatusCode);
+        Assert.Equal(420, (await Json(await c.GetAsync("/api/skus/NGB-SRM-01"))).GetProperty("sold").GetProperty("SHO").GetInt32());
+
+        // Cập nhật dữ liệu SKU (giá vốn) – không ghi đè sản lượng tính từ các shop
+        var cur = await Json(await c.GetAsync("/api/skus/NGB-SRM-01"));
+        await Json(await c.PutAsJsonAsync("/api/skus/NGB-SRM-01", new { code = "NGB-SRM-01", name = "Sữa rửa mặt mới", industry = "NGB", price = 200000, cost = 95000, stock = 1 }));
+        var upd = await Json(await c.GetAsync("/api/skus/NGB-SRM-01"));
+        Assert.Equal(95000, upd.GetProperty("cost").GetDouble());
+        Assert.Equal(cur.GetProperty("stock").GetInt32(), upd.GetProperty("stock").GetInt32());
+
+        // Tải xuống theo bộ lọc: CSV và Excel
+        var csv = Encoding.UTF8.GetString(await c.GetByteArrayAsync($"/api/skus/export?shopId={Id("ABC-SHO-002")}"));
+        Assert.Equal(6, csv.Trim().Split('\n').Length); // tiêu đề + 5 SKU
+        var xlsx = PlatformShock.Api.Services.Import.TableReader.Read(new MemoryStream(await c.GetByteArrayAsync("/api/skus/export?mode=shop&platform=LAZ&format=xlsx")), "a.xlsx");
+        Assert.Equal(11, xlsx.Count);
+        Assert.Equal("ABC-LAZ-001", xlsx[1][0]);
+
+        // Trả lại dữ liệu demo (tài khoản demo dùng chung giữa các test)
+        await Json(await c.PutAsJsonAsync("/api/skus/NGB-SRM-01", new { code = "NGB-SRM-01", name = cur.GetProperty("name").GetString(), industry = "NGB", price = 200000, cost = 100000, pack = 5000, ship = 8000, ads = 12000, voucher = 6000, returnRate = 0.03, cancelRate = 0.01 }));
+    }
+
+    [Fact]
     public async Task Tenants_AreIsolated()
     {
         var a = await Register();

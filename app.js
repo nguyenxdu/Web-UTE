@@ -83,7 +83,7 @@ const ui = {
   polPlats: ['SHO', 'TTK', 'LAZ'], polGroups: POLICY_GROUPS.slice(0, 3), polInd: null, polPrice: 200000, polTab: 'compare', polDoc: null,
   simSku: null, simPlat: 'SHO', simPick: null, elastic: -1.3, wi: { price: 0, voucher: 0, ads: 0, fee: 0 },
   adsBudget: 60000000, promoBudget: 30000000, capacity: 400,
-  reportTab: 'recs', histTab: 'policy', skuQ: '', skuInd: 'ALL', profitTab: 'impact', upload: null, coEdit: null,
+  reportTab: 'recs', histTab: 'policy', skuQ: '', skuInd: 'ALL', skuPlat: 'ALL', skuShop: 'ALL', skuMode: 'catalog', profitTab: 'impact', upload: null, coEdit: null,
 };
 let D = {};
 let charts = [];
@@ -406,6 +406,58 @@ const A = {
     if (!confirm(`Xóa file dữ liệu của ${s.code}? SKU chỉ bán ở shop này sẽ bị xóa khỏi danh mục.`)) return;
     await del(`/api/company/shops/${id}/file`); await refreshCompany(); await ensureSkus(true);
     return 'Đã xóa file dữ liệu ' + s.code;
+  }),
+
+  // --- Quản lý SKU ---
+  skuPlat(v) { ui.skuPlat = v; ui.skuShop = 'ALL'; rerender(); },
+  skuQuery(extra) {
+    const p = new URLSearchParams({ mode: ui.skuMode, q: ui.skuQ, industry: ui.skuInd });
+    if (ui.skuPlat !== 'ALL') p.set('platform', ui.skuPlat);
+    if (ui.skuShop !== 'ALL') p.set('shopId', ui.skuShop);
+    Object.entries(extra || {}).forEach(([k, v]) => p.set(k, v));
+    return p.toString();
+  },
+  async skuExport(format) {
+    try { download(await api('/api/skus/export?' + A.skuQuery({ format }), { blob: true }), `danh-muc-sku${ui.skuMode === 'shop' ? '-theo-gian-hang' : ''}.${format}`); } catch (e) { toast(e.message); }
+  },
+  skuEdit: run(async code => {
+    const s = await api('/api/skus/' + encodeURIComponent(code));
+    const row = D.skus.find(x => x.code === code);
+    const hasShops = ui.skuMode === 'shop' || !!(row && row.shops && row.shops.length);
+    ui.modal = { kind: 'sku', title: 'Cập nhật dữ liệu SKU ' + s.code, sub: 'Thông tin chi phí là của sản phẩm nội bộ, áp dụng cho mọi gian hàng.', data: Object.assign({ hasShops }, s) };
+  }),
+  skuSave: run(async () => {
+    const d = ui.modal.data, f = $('#sku-form');
+    const n = k => +f[k].value || 0;
+    if (!f.name.value.trim()) throw new Error('Tên sản phẩm không được trống');
+    if (!(n('price') > 0)) throw new Error('Giá bán phải lớn hơn 0');
+    await put('/api/skus/' + encodeURIComponent(d.code), {
+      code: d.code, name: f.name.value.trim(), industry: f.industry.value, price: n('price'), cost: n('cost'), pack: n('pack'), ship: n('ship'),
+      ads: n('ads'), voucher: n('voucher'), stock: d.hasShops ? d.stock : n('stock'), inbound: d.inbound, returnRate: n('returnRate') / 100, cancelRate: n('cancelRate') / 100,
+      sold: d.hasShops ? null : d.sold,
+    });
+    ui.modal = null; await ensureSkus(true);
+    return 'Đã cập nhật SKU ' + d.code;
+  }),
+  skuLinks: run(async code => {
+    const r = await api(`/api/skus/${encodeURIComponent(code)}/links`);
+    ui.modal = { kind: 'links', title: 'Liên kết SKU ' + r.sku, sub: r.name + ' – đối chiếu sản phẩm giữa các gian hàng', data: r };
+  }),
+  linkSave: run(async () => {
+    const d = ui.modal.data, f = $('#link-form');
+    if (!f.shop.value) throw new Error('Chọn gian hàng cần liên kết');
+    await put(`/api/skus/${encodeURIComponent(d.sku)}/links`, {
+      shopId: +f.shop.value, platformSku: f.psku.value.trim(), price: f.lprice.value === '' ? null : +f.lprice.value,
+      stock: f.lstock.value === '' ? null : +f.lstock.value, sold: f.lsold.value === '' ? null : +f.lsold.value,
+    });
+    ui.modal.data = await api(`/api/skus/${encodeURIComponent(d.sku)}/links`); await ensureSkus(true);
+    return 'Đã liên kết SKU với gian hàng';
+  }),
+  linkDel: run(async shopId => {
+    const d = ui.modal.data;
+    await del(`/api/skus/${encodeURIComponent(d.sku)}/links/${shopId}`);
+    ui.modal.data = await api(`/api/skus/${encodeURIComponent(d.sku)}/links`); await ensureSkus(true);
+    return 'Đã bỏ liên kết';
   }),
 
   // --- Bộ lọc / trạng thái giao diện ---
@@ -822,22 +874,72 @@ function shopListCard() {
     </table></div></section>`;
 }
 
-// ---------- SKU ----------
+// ---------- SKU: danh mục tổng hợp / theo gian hàng, lọc sàn & shop, liên kết, xuất file ----------
 LOAD.sku = async () => {
   await refreshCompany();
-  D.skus = await api(`/api/skus?q=${encodeURIComponent(ui.skuQ)}&industry=${encodeURIComponent(ui.skuInd)}`);
+  if (ui.skuShop !== 'ALL' && !SES.co.shops.some(s => String(s.id) === String(ui.skuShop))) ui.skuShop = 'ALL';
+  D.skus = await api('/api/skus?' + A.skuQuery());
 };
 VIEWS.sku = () => {
-  const list = D.skus;
-  return `<section class="card"><div class="card-h"><div class="title">${ic('package')}<h2>Danh mục sản phẩm (${list.length})</h2></div>
-    <div class="row wrap"><input class="input input-sm" style="width:220px" placeholder="Tìm SKU, tên sản phẩm…" value="${esc(ui.skuQ)}" onchange="A.set('skuQ',this.value)" aria-label="Tìm SKU">
-    <select class="input input-sm" onchange="A.set('skuInd',this.value)" aria-label="Lọc ngành"><option value="ALL">Tất cả ngành</option>${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${ui.skuInd === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
-    <button class="btn btn-ghost btn-sm" onclick="A.template()">${ic('download')} File mẫu</button></div></div>
-    <div class="table-wrap"><table class="t"><tr><th>SKU</th><th>Ngành</th><th class="num">Giá bán</th><th class="num">Giá vốn</th><th class="num">Đóng gói + ship</th><th class="num">QC/đơn</th><th class="num">Voucher/đơn</th><th class="num">Tồn kho</th><th class="num">Đã bán (S/T/L)</th><th class="num">Tỷ lệ hoàn</th></tr>
-    ${list.map(s => `<tr><td><div class="bold small">${esc(s.name)}</div><div class="xs muted">${esc(s.code)}</div></td><td><span class="badge grey">${esc(indName(s.industry))}</span></td><td class="num">${fmt(s.price)}</td><td class="num">${fmt(s.cost)}</td><td class="num">${fmt(s.pack + s.ship)}</td><td class="num">${fmt(s.ads)}</td><td class="num">${fmt(s.voucher)}</td>
-    <td class="num">${fmtN(s.stock)}${s.lowStock ? ' <span class="badge warn">Thấp</span>' : ''}</td><td class="num">${PKEYS.map(p => s.sold[p] || 0).join(' / ')}</td><td class="num ${s.highReturn ? 'neg' : ''}">${pct(s.returnRate)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">Không tìm thấy SKU phù hợp</td></tr>`}
-    </table></div></section>
-  <section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Cập nhật dữ liệu</h2></div></div>${uploadBlock()}</section>`;
+  const list = D.skus, byShop = ui.skuMode === 'shop';
+  const shops = SES.co.shops.filter(s => ui.skuPlat === 'ALL' || s.platform === ui.skuPlat);
+  const shopSel = ui.skuShop !== 'ALL' ? SES.co.shops.find(s => String(s.id) === String(ui.skuShop)) : null;
+  const scope = shopSel ? `${shopSel.code} · ${shopSel.name}` : ui.skuPlat === 'ALL' ? 'Tất cả sàn' : pname(ui.skuPlat);
+  const act = (code, links) => `<td class="nowrap"><button class="icon-btn" title="Cập nhật dữ liệu" aria-label="Cập nhật ${esc(code)}" onclick="A.skuEdit(${js(code)})">${ic('pencil')}</button>
+    <button class="icon-btn" title="Liên kết SKU giữa các gian hàng" aria-label="Liên kết ${esc(code)}" onclick="A.skuLinks(${js(code)})">${ic('link-2')}${links ? ` <span class="xs">${links}</span>` : ''}</button></td>`;
+  const catalog = () => `<tr><th>Mã SKU</th><th>Tên sản phẩm</th><th>Ngành</th><th class="num">Giá bán</th><th class="num">Giá vốn</th><th class="num">Tồn kho</th><th class="num">Đã bán (S/T/L)</th><th>Gian hàng đang bán</th><th>Thao tác</th></tr>
+    ${list.map(s => `<tr><td class="bold small nowrap">${esc(s.code)}</td><td class="small">${esc(s.name)}</td><td><span class="badge grey">${esc(indName(s.industry))}</span></td>
+      <td class="num">${fmt(s.price)}</td><td class="num">${fmt(s.cost)}</td><td class="num">${fmtN(s.stock)}${s.lowStock ? ' <span class="badge warn">Thấp</span>' : ''}</td>
+      <td class="num">${PKEYS.map(p => s.sold[p] || 0).join(' / ')}</td>
+      <td class="xs">${s.shops.length ? s.shops.map(c => `<span class="chip-code">${esc(c)}</span>`).join(' ') : '<span class="muted">Chưa phân bổ</span>'}</td>${act(s.code, s.shops.length)}</tr>`).join('')
+      || '<tr><td colspan="9" class="empty">Không tìm thấy SKU phù hợp</td></tr>'}`;
+  const perShop = () => `<tr><th>Mã SKU</th><th>Tên sản phẩm</th><th>Gian hàng</th><th>Mã trên sàn</th><th class="num">Giá bán (shop)</th><th class="num">Giá vốn</th><th class="num">Tồn kho (shop)</th><th class="num">Đã bán</th><th>Thao tác</th></tr>
+    ${list.map(r => `<tr><td class="bold small nowrap">${esc(r.code)}</td><td class="small">${esc(r.name)}</td><td><div class="small bold nowrap">${esc(r.shopCode)}</div>${plat(r.platform)}</td>
+      <td class="small">${esc(r.platformSku || '—')}</td><td class="num">${fmt(r.price)}</td><td class="num">${fmt(r.cost)}</td><td class="num">${fmtN(r.stock)}</td><td class="num">${fmtN(r.sold)}</td>${act(r.code)}</tr>`).join('')
+      || '<tr><td colspan="9" class="empty">Không có SKU nào ở gian hàng theo bộ lọc</td></tr>'}`;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('package')}<div><h2>Quản lý SKU</h2><p class="small muted">Quản lý danh mục sản phẩm và dữ liệu SKU trên các gian hàng.</p></div></div>
+      <div class="row wrap">
+        ${shopSel ? `<label class="btn btn-primary btn-sm">${ic('upload')} Tải file SKU cho ${esc(shopSel.code)}<input type="file" hidden accept=".csv,.xlsx" aria-label="Tải file ${esc(shopSel.code)}" onchange="A.shopFile(${shopSel.id},this)"></label>
+          <button class="btn btn-ghost btn-sm" onclick="A.template(${shopSel.id},'xlsx')">${ic('file-down')} File mẫu shop</button>`
+        : `<button class="btn btn-primary btn-sm" onclick="A.pickFile()">${ic('upload')} Tải file SKU</button>`}
+        <button class="btn btn-ghost btn-sm" onclick="A.skuExport('csv')">${ic('download')} Tải xuống CSV</button>
+        <button class="btn btn-ghost btn-sm" onclick="A.skuExport('xlsx')">${ic('file-spreadsheet')} Excel</button></div></div>
+    <div class="grid g4">
+      <div class="field"><label for="sku-plat">Sàn thương mại điện tử</label><select class="input" id="sku-plat" onchange="A.skuPlat(this.value)"><option value="ALL">Tất cả sàn</option>${PKEYS.map(p => `<option value="${p}" ${ui.skuPlat === p ? 'selected' : ''}>${pname(p)}</option>`).join('')}</select></div>
+      <div class="field"><label for="sku-shop">Gian hàng</label><select class="input" id="sku-shop" onchange="A.set('skuShop',this.value)"><option value="ALL">Tất cả shop</option>${shops.map(s => `<option value="${s.id}" ${String(ui.skuShop) === String(s.id) ? 'selected' : ''}>${esc(s.code)} · ${esc(s.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="sku-ind">Ngành hàng</label><select class="input" id="sku-ind" onchange="A.set('skuInd',this.value)"><option value="ALL">Tất cả ngành</option>${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${ui.skuInd === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div class="field"><label for="sku-q">Tìm kiếm</label><input class="input" id="sku-q" placeholder="Tìm theo mã SKU hoặc tên sản phẩm" value="${esc(ui.skuQ)}" onchange="A.set('skuQ',this.value)"></div>
+    </div></section>
+  <section class="card"><div class="card-h"><div class="title">${ic('list')}<h2>Danh mục sản phẩm (${list.length})</h2><span class="badge">${esc(scope)}</span></div>
+      <div class="tabs"><button class="${byShop ? '' : 'on'}" onclick="A.set('skuMode','catalog')">Danh mục SKU tổng hợp</button><button class="${byShop ? 'on' : ''}" onclick="A.set('skuMode','shop')">SKU theo gian hàng</button></div></div>
+    <p class="small muted" style="margin:-6px 0 12px">${byShop ? 'Mỗi dòng là một sản phẩm trên một gian hàng – giá bán, tồn kho và mã sản phẩm trên sàn có thể khác nhau giữa các shop.' : 'Mỗi sản phẩm nội bộ chỉ xuất hiện một lần, kể cả khi được bán trên nhiều sàn / nhiều shop.'}</p>
+    <div class="table-wrap"><table class="t">${byShop ? perShop() : catalog()}</table></div></section>
+  <section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Tải file SKU nhiều sàn</h2></div><span class="small muted">File có cột sàn / mã shop – hệ thống tự phân bổ vào gian hàng</span></div>${uploadBlock()}</section>`;
+};
+
+MODALS.sku = m => {
+  const s = m.data, num = (k, l, v, step = 1000) => `<div class="field"><label for="f-${k}">${l}</label><input class="input" id="f-${k}" name="${k}" type="number" min="0" step="${step}" value="${v}"></div>`;
+  return `<form id="sku-form" class="stack" onsubmit="event.preventDefault();A.skuSave()">
+    <div class="grid g2c"><div class="field"><label for="f-name">Tên sản phẩm</label><input class="input" id="f-name" name="name" value="${esc(s.name)}" autofocus></div>
+      <div class="field"><label for="f-industry">Ngành hàng</label><select class="input" id="f-industry" name="industry">${Object.entries(INDS()).map(([k, v]) => `<option value="${esc(k)}" ${s.industry === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div></div>
+    <div class="grid g3">${num('price', 'Giá bán', s.price)}${num('cost', 'Giá vốn', s.cost)}${num('pack', 'Đóng gói / đơn', s.pack, 500)}${num('ship', 'Vận chuyển người bán chịu', s.ship, 500)}${num('ads', 'Quảng cáo / đơn', s.ads, 500)}${num('voucher', 'Voucher / đơn', s.voucher, 500)}
+      ${s.hasShops ? `<div class="field"><label>Tồn kho</label><div class="input" style="background:#f8f7fc">${fmtN(s.stock)} <span class="xs muted">(tổng các shop)</span></div></div>` : num('stock', 'Tồn kho', s.stock, 1)}
+      ${num('returnRate', 'Tỷ lệ hoàn (%)', +(s.returnRate * 100).toFixed(2), 0.1)}${num('cancelRate', 'Tỷ lệ hủy (%)', +(s.cancelRate * 100).toFixed(2), 0.1)}</div>
+    <div class="row" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" onclick="A.closeModal()">Hủy</button><button class="btn btn-primary">${ic('save')} Lưu</button></div></form>`;
+};
+
+MODALS.links = m => {
+  const d = m.data, linked = new Set(d.links.map(l => l.shopId));
+  return `<div class="stack"><div class="table-wrap"><table class="t"><tr><th>Gian hàng</th><th>Mã trên sàn</th><th class="num">Giá bán</th><th class="num">Tồn kho</th><th class="num">Đã bán</th><th></th></tr>
+    ${d.links.map(l => `<tr><td><div class="small bold">${esc(l.shopCode)}</div><div class="xs muted">${esc(l.shopName)}</div></td><td class="small">${esc(l.platformSku || '—')}</td><td class="num">${fmt(l.price)}</td><td class="num">${fmtN(l.stock)}</td><td class="num">${fmtN(l.sold)}</td>
+      <td><button class="icon-btn" aria-label="Bỏ liên kết ${esc(l.shopCode)}" onclick="A.linkDel(${l.shopId})">${ic('unlink')}</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">SKU chưa được liên kết với gian hàng nào</td></tr>'}</table></div>
+    <form id="link-form" class="card flat stack-sm" onsubmit="event.preventDefault();A.linkSave()"><b class="small">Liên kết / cập nhật listing trên gian hàng</b>
+      <div class="grid g2c"><div class="field"><label for="l-shop">Gian hàng</label><select class="input" id="l-shop" name="shop"><option value="">Chọn gian hàng</option>${SES.co.shops.map(s => `<option value="${s.id}">${esc(s.code)} · ${esc(s.name)}${linked.has(s.id) ? ' (đã liên kết)' : ''}</option>`).join('')}</select></div>
+        <div class="field"><label for="l-psku">Mã sản phẩm trên sàn</label><input class="input" id="l-psku" name="psku" placeholder="VD: 2398712345"></div>
+        <div class="field"><label for="l-price">Giá bán tại shop</label><input class="input" id="l-price" name="lprice" type="number" min="0" step="1000" placeholder="Để trống = giữ nguyên"></div>
+        <div class="field"><label for="l-stock">Tồn kho tại shop</label><input class="input" id="l-stock" name="lstock" type="number" min="0" step="1"></div>
+        <div class="field"><label for="l-sold">Đã bán tại shop</label><input class="input" id="l-sold" name="lsold" type="number" min="0" step="1"></div></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn btn-primary btn-sm">${ic('link-2')} Lưu liên kết</button></div></form></div>`;
 };
 
 // ---------- Policy (B6, B7 – TN1) ----------

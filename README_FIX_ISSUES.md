@@ -41,10 +41,10 @@ Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ l
 - [x] **BIZ-4** File dữ liệu từng shop: **tải lên, xem, tải xuống, cập nhật, xóa**.
 
 ## 4. NỘI DUNG 4 – Quản lý SKU
-- [ ] **SKU-1** Bố cục: chọn **Sàn** (Tất cả sàn / Shopee / TikTok Shop / Lazada) + **Gian hàng** (Tất cả shop / shop cụ thể), ô tìm kiếm, bảng Mã SKU / Tên sản phẩm / Giá vốn / Tồn kho.
-- [ ] **SKU-2** Cách hoạt động: Tất cả sàn → SKU tổng hợp; chọn sàn → SKU thuộc các shop của sàn; chọn shop → SKU của riêng shop.
-- [ ] **SKU-3** Chức năng: tìm kiếm, lọc sàn, lọc shop, **tải file SKU**, **cập nhật dữ liệu**, **liên kết SKU** (đối chiếu sản phẩm giữa các gian hàng), **tải xuống** theo bộ lọc.
-- [ ] **SKU-4** Hai chế độ hiển thị: **Danh mục SKU tổng hợp** (mỗi sản phẩm 1 dòng) và **SKU theo gian hàng** (giá bán, tồn kho, mã trên sàn riêng từng shop).
+- [x] **SKU-1** Bố cục: chọn **Sàn** (Tất cả sàn / Shopee / TikTok Shop / Lazada) + **Gian hàng** (Tất cả shop / shop cụ thể), ô tìm kiếm, bảng Mã SKU / Tên sản phẩm / Giá vốn / Tồn kho.
+- [x] **SKU-2** Cách hoạt động: Tất cả sàn → SKU tổng hợp; chọn sàn → SKU thuộc các shop của sàn; chọn shop → SKU của riêng shop.
+- [x] **SKU-3** Chức năng: tìm kiếm, lọc sàn, lọc shop, **tải file SKU**, **cập nhật dữ liệu**, **liên kết SKU** (đối chiếu sản phẩm giữa các gian hàng), **tải xuống** theo bộ lọc.
+- [x] **SKU-4** Hai chế độ hiển thị: **Danh mục SKU tổng hợp** (mỗi sản phẩm 1 dòng) và **SKU theo gian hàng** (giá bán, tồn kho, mã trên sàn riêng từng shop).
 
 ## 5. NỘI DUNG – Thư viện chính sách (Policy Hub)
 - [ ] **LIB-1** Bảng phí cố định theo danh mục cấp 1: Shopee, Shopee Mall, TikTok Shop, TikTok Mall, Lazada, LazMall (+ ghi chú nguồn/ngày áp dụng).
