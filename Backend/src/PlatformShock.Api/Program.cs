@@ -51,6 +51,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<PolicyService>();
+builder.Services.AddScoped<ShopService>();
 builder.Services.AddHttpClient<GoogleTokenVerifier>();
 builder.Services.AddHostedService<PolicyActivationJob>();
 

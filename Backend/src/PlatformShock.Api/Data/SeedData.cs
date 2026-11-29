@@ -30,8 +30,8 @@ public static class SeedData
     /// </summary>
     public static void AddCompanyDefaults(AppDbContext db, Company c)
     {
-        c.Industries.Add(new Industry { Code = "NGA", Name = "Thời trang", ShopCounts = new() { [Shopee] = 2, [Lazada] = 3, [TikTok] = 1 } });
-        c.Industries.Add(new Industry { Code = "NGB", Name = "Mỹ phẩm", ShopCounts = new() { [Shopee] = 2, [Lazada] = 1, [TikTok] = 2 } });
+        c.Industries.Add(new Industry { Code = "NGA", Name = "Thời trang", Category = "Thời trang, giày dép, túi xách" });
+        c.Industries.Add(new Industry { Code = "NGB", Name = "Mỹ phẩm", Category = "Vẻ đẹp" });
 
         db.PlatformPolicies.AddRange(
             new PlatformPolicy
@@ -82,9 +82,24 @@ public static class SeedData
             Doc("P-TTK-2604", TikTok, "Phí xử lý giao dịch (đã thay thế)", PolicyGroups.Payment, "Tất cả", D(1, 4, 2026), PolicyStatus.Expired, "3% → 4%", FeeTypes.Payment, null, 0.03, 0.04));
     }
 
-    /// <summary>10 SKU mẫu + lịch sử 6 tháng + số liệu theo dõi hiệu quả.</summary>
+    /// <summary>Gian hàng mẫu cho tài khoản demo: 2 shop Shopee, 2 shop TikTok Shop, 1 shop Lazada.</summary>
+    public static void AddDemoShops(Company c)
+    {
+        Shop S(string p, int seq, string name, string type, params string[] inds) =>
+            new() { CompanyId = c.Id, Platform = p, Seq = seq, Name = name, Type = type, Industries = [.. inds] };
+        c.Shops.AddRange([
+            S(Shopee, 1, "ABC Fashion Shopee", ShopTypes.Normal, "NGA"),
+            S(Shopee, 2, "ABC Beauty Mall", ShopTypes.Mall, "NGB"),
+            S(TikTok, 1, "ABC Fashion TikTok", ShopTypes.Normal, "NGA"),
+            S(TikTok, 2, "ABC Beauty TikTok", ShopTypes.Normal, "NGB"),
+            S(Lazada, 1, "ABC Official LazMall", ShopTypes.Mall, "NGA", "NGB"),
+        ]);
+    }
+
+    /// <summary>10 SKU mẫu + lịch sử 6 tháng + số liệu theo dõi hiệu quả. SKU được phân bổ vào các shop đã khai báo.</summary>
     public static async Task LoadSampleDataAsync(AppDbContext db, int companyId)
     {
+        await db.ShopSkus.Where(x => x.CompanyId == companyId).ExecuteDeleteAsync();
         await db.Skus.Where(x => x.CompanyId == companyId).ExecuteDeleteAsync();
         await db.MonthlyStats.Where(x => x.CompanyId == companyId).ExecuteDeleteAsync();
         await db.TrackingPoints.Where(x => x.CompanyId == companyId).ExecuteDeleteAsync();
@@ -122,5 +137,6 @@ public static class SeedData
         var company = await db.Companies.FindAsync(companyId);
         if (company is not null) { company.DataFile = SampleFileName; company.DataUpdatedAt = DateTime.UtcNow; }
         await db.SaveChangesAsync();
+        await new Services.ShopService(db).AssignToShopsAsync(companyId, await db.Skus.Where(s => s.CompanyId == companyId).ToListAsync());
     }
 }

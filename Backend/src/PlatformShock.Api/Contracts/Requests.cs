@@ -21,15 +21,31 @@ public sealed record GoogleLoginRequest([property: Required] string IdToken, [pr
 
 // ---- Doanh nghiệp & onboarding (M2) ----
 public sealed record CompanyUpdate(
-    [property: Required, MaxLength(200)] string Name,
-    [property: Required, RegularExpression("^[A-Za-z0-9]{1,6}$", ErrorMessage = "Mã công ty gồm 1–6 ký tự chữ/số")] string Code,
-    [property: MaxLength(100)] string? Scale = null,
-    [property: MaxLength(20)] string? TaxCode = null);
+    [property: Required(ErrorMessage = "Vui lòng nhập tên công ty / đơn vị kinh doanh"), MaxLength(200)] string Name,
+    [property: Required(ErrorMessage = "Vui lòng nhập mã công ty"), RegularExpression("^[A-Za-z0-9]{1,6}$", ErrorMessage = "Mã công ty gồm 1–6 ký tự chữ/số")] string Code,
+    [property: MaxLength(100)] string? BusinessType = null,
+    [property: MaxLength(20)] string? TaxCode = null,
+    [property: MaxLength(100)] string? Representative = null,
+    [property: MaxLength(20), RegularExpression(@"^[0-9+ .()\-]*$", ErrorMessage = "Số điện thoại không hợp lệ")] string? Phone = null,
+    [property: MaxLength(200), EmailAddress(ErrorMessage = "Email liên hệ không hợp lệ")] string? ContactEmail = null,
+    string? Password = null);   // bắt buộc khi sửa từ trang Quản lý doanh nghiệp sau onboarding
 
 public sealed record IndustryRequest(
     [property: Required, MaxLength(100)] string Name,
-    Dictionary<string, int>? ShopCounts = null,
-    [property: RegularExpression("^[A-Za-z0-9]{2,6}$", ErrorMessage = "Mã ngành gồm 2–6 ký tự chữ/số")] string? Code = null);
+    [property: RegularExpression("^[A-Za-z0-9]{2,6}$", ErrorMessage = "Mã ngành gồm 2–6 ký tự chữ/số")] string? Code = null,
+    [property: MaxLength(100)] string? Category = null);
+
+/// <summary>Một gian hàng khi khai báo / sửa. Industries nhận mã ngành (NGA) hoặc tên ngành/danh mục (tạo mới nếu chưa có).</summary>
+public sealed record ShopInput(
+    [property: Required] string Platform,
+    [property: MaxLength(120)] string? Name = null,
+    string? Type = null,
+    bool? IsNew = null,
+    List<string>? Industries = null,
+    int? Id = null);
+
+/// <summary>Thay toàn bộ danh sách shop (bước Thông tin kinh doanh của onboarding).</summary>
+public sealed record ShopsReplaceRequest([property: Required] List<ShopInput> Shops);
 
 public sealed record OnboardingUpdate(bool? Connected = null, bool? Onboarded = null);
 

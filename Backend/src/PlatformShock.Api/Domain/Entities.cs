@@ -18,24 +18,33 @@ public class User
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
-/// <summary>Thông tin doanh nghiệp + trạng thái onboarding (Bước 2 – M2).</summary>
+/// <summary>Thông tin doanh nghiệp + trạng thái onboarding (Bước 1 – thông tin công ty).</summary>
 public class Company
 {
     public int Id { get; set; }
     public string Name { get; set; } = "";
-    public string Code { get; set; } = "ABC";       // tên tắt, dùng để sinh mã shop
-    public string Scale { get; set; } = "Doanh nghiệp vừa và nhỏ";
+    public string Code { get; set; } = "ABC";       // tên viết tắt, dùng để sinh mã shop
+    public string BusinessType { get; set; } = "";   // loại hình kinh doanh (bắt buộc chọn khi onboarding)
     public string TaxCode { get; set; } = "";
-    public bool Connected { get; set; }             // đã kết nối gian hàng (MVP: file mẫu)
+    public string Representative { get; set; } = ""; // người đại diện / phụ trách
+    public string Phone { get; set; } = "";
+    public string ContactEmail { get; set; } = "";
+    public bool Connected { get; set; }             // (cũ) đã kết nối gian hàng – giữ để tương thích
     public bool Onboarded { get; set; }             // đã hoàn tất thiết lập
     public string? DataFile { get; set; }           // file dữ liệu gần nhất
     public DateTime? DataUpdatedAt { get; set; }
+    public string Status { get; set; } = CompanyStatus.Active; // active / locked (Admin khóa)
+    public string Plan { get; set; } = "Free";      // gói dịch vụ
+    public DateOnly? PlanExpires { get; set; }
+    public bool IsSystem { get; set; }              // tài khoản quản trị hệ thống (không phải doanh nghiệp)
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public List<Industry> Industries { get; set; } = [];
+    public List<Shop> Shops { get; set; } = [];
 }
 
 /// <summary>
-/// Ngành hàng của doanh nghiệp, kèm số shop trên mỗi sàn.
-/// VD: NGA – Thời trang: { SHO: 2, LAZ: 3, TTK: 1 }.
+/// Ngành hàng của doanh nghiệp. Mã (NGA, NGB...) là khóa của biểu phí hoa hồng theo ngành;
+/// Category là danh mục cấp 1 chuẩn của sàn (VD "Vẻ đẹp") để tra phí trong thư viện chính sách.
 /// </summary>
 public class Industry
 {
@@ -43,7 +52,43 @@ public class Industry
     public int CompanyId { get; set; }
     public string Code { get; set; } = "";
     public string Name { get; set; } = "";
-    public Dictionary<string, int> ShopCounts { get; set; } = new();
+    public string Category { get; set; } = "";
+}
+
+/// <summary>
+/// Gian hàng trên một sàn. Mã shop tự sinh: mã công ty – mã sàn – số thứ tự (VD ABC-SHO-001).
+/// Mỗi shop có file dữ liệu riêng (lưu bản gốc để xem / tải xuống / cập nhật / xóa).
+/// </summary>
+public class Shop
+{
+    public int Id { get; set; }
+    public int CompanyId { get; set; }
+    public string Platform { get; set; } = "";
+    public int Seq { get; set; }
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = ShopTypes.Normal; // mall / normal
+    public bool IsNew { get; set; }                      // shop mới / shop cũ
+    public List<string> Industries { get; set; } = [];   // mã ngành
+    public string? DataFileName { get; set; }
+    public byte[]? DataFile { get; set; }
+    public int DataSkus { get; set; }
+    public DateTime? DataUpdatedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public string CodeFor(string companyCode) => $"{companyCode}-{Platform}-{Seq:000}";
+}
+
+/// <summary>SKU theo gian hàng: cùng một sản phẩm nội bộ có thể bán ở nhiều shop với giá, tồn kho, mã trên sàn khác nhau.</summary>
+public class ShopSku
+{
+    public int Id { get; set; }
+    public int CompanyId { get; set; }
+    public int ShopId { get; set; }
+    public string SkuCode { get; set; } = "";
+    public string PlatformSku { get; set; } = "";
+    public double Price { get; set; }
+    public int Stock { get; set; }
+    public int Sold { get; set; }
 }
 
 /// <summary>

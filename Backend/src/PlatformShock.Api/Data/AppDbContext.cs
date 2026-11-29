@@ -16,6 +16,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<User> Users => Set<User>();
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Industry> Industries => Set<Industry>();
+    public DbSet<Shop> Shops => Set<Shop>();
+    public DbSet<ShopSku> ShopSkus => Set<ShopSku>();
     public DbSet<Sku> Skus => Set<Sku>();
     public DbSet<PlatformPolicy> PlatformPolicies => Set<PlatformPolicy>();
     public DbSet<PolicyDoc> PolicyDocs => Set<PolicyDoc>();
@@ -37,7 +39,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         b.Entity<RecommendationDecision>().HasIndex(x => new { x.CompanyId, x.RecommendationId }).IsUnique();
         b.Entity<AlertRead>().HasIndex(x => new { x.CompanyId, x.AlertId }).IsUnique();
 
-        b.Entity<Industry>().Property(x => x.ShopCounts).HasJsonConversion();
+        b.Entity<Shop>().HasIndex(x => new { x.CompanyId, x.Platform, x.Seq }).IsUnique();
+        b.Entity<Shop>().Property(x => x.Industries).HasJsonConversion();
+        b.Entity<ShopSku>().HasIndex(x => new { x.ShopId, x.SkuCode }).IsUnique();
+        b.Entity<ShopSku>().HasIndex(x => new { x.CompanyId, x.SkuCode });
         b.Entity<Sku>().Property(x => x.Sold).HasJsonConversion();
         b.Entity<PlatformPolicy>().Property(x => x.Current).HasJsonConversion();
         b.Entity<PlatformPolicy>().Property(x => x.Next).HasJsonConversion();

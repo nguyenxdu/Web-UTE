@@ -70,10 +70,10 @@ async function ensureSkus(force) { if (force || !SES.skus) SES.skus = await api(
 const INDS = () => Object.fromEntries((SES ? SES.co.industries : []).map(i => [i.code, i.name]));
 const indName = c => INDS()[c] || c;
 function signIn(res) {
-  TOKEN = res.token; store.set('psai_token', TOKEN); SES = null; ui.coEdit = null; ui.upload = null;
+  TOKEN = res.token; store.set("psai_token", TOKEN); SES = null; ui.coEdit = null; ui.upload = null; ui.obShops = null;
   nav(res.onboarded ? '#/dashboard' : '#/onboarding/1');
 }
-function signOut() { TOKEN = null; store.set('psai_token', null); SES = null; ui.authTab = 'login'; }
+function signOut() { TOKEN = null; store.set("psai_token", null); SES = null; ui.authTab = "login"; ui.obShops = null; ui.coEdit = null; }
 
 // UI state (không cần lưu) + dữ liệu trang đang xem (D)
 const ui = {
@@ -230,59 +230,87 @@ const A = {
   },
   logout() { signOut(); nav('#/login'); },
 
-  // --- Doanh nghiệp (M2) ---
+  // --- Doanh nghiệp: thông tin công ty ---
   co(k, v) { ui.coEdit[k] = v; },
   coLive(el) {
     ui.coEdit.code = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); el.value = ui.coEdit.code;
     document.querySelectorAll('[data-code]').forEach(x => { x.textContent = ui.coEdit.code || 'ABC'; });
   },
-  async saveCompanyData() {
+  async saveCompanyData(password) {
     const c = ui.coEdit;
-    if (!c.name.trim() || !c.code) throw new Error('Vui lòng nhập tên và mã công ty');
-    SES.co = await put('/api/company', { name: c.name.trim(), code: c.code, scale: c.scale, taxCode: c.taxCode });
+    if (!c.name.trim()) throw new Error('Vui lòng nhập tên công ty / đơn vị kinh doanh');
+    if (!c.code) throw new Error('Vui lòng nhập mã công ty (tên viết tắt)');
+    if (!c.businessType) throw new Error('Vui lòng chọn loại hình kinh doanh');
+    if (c.contactEmail.trim() && !/^\S+@\S+\.\S+$/.test(c.contactEmail.trim())) throw new Error('Email liên hệ không hợp lệ');
+    SES.co = await put('/api/company', {
+      name: c.name.trim(), code: c.code, businessType: c.businessType, taxCode: c.taxCode.trim(),
+      representative: c.representative.trim(), phone: c.phone.trim(), contactEmail: c.contactEmail.trim() || null,
+      password: password || null,
+    });
   },
-  saveCompany: run(async e => { e.preventDefault(); await A.saveCompanyData(); return 'Đã lưu thông tin doanh nghiệp'; }),
-  saveInd: async (code, patch) => {
-    const ind = SES.co.industries.find(x => x.code === code);
-    await put('/api/company/industries/' + encodeURIComponent(code), Object.assign({ name: ind.name, shopCounts: ind.shopCounts }, patch));
-    await refreshCompany();
+
+  // --- Onboarding bước 2: sàn, số shop, loại shop, tên shop, ngành hàng ---
+  obPlat(p) {
+    if (ui.obPlats.includes(p)) {
+      const hasData = ui.obShops.some(s => s.platform === p && s.dataSkus);
+      if (hasData && !confirm('Bỏ chọn ' + pname(p) + ' sẽ xóa các shop và dữ liệu đã tải của sàn này khi lưu. Tiếp tục?')) return rerender();
+      ui.obPlats = ui.obPlats.filter(x => x !== p); ui.obShops = ui.obShops.filter(s => s.platform !== p);
+    } else { ui.obPlats.push(p); ui.obShops.push(newShop(p)); }
+    rerender();
   },
-  indName: run((code, v) => v.trim() ? A.saveInd(code, { name: v.trim() }) : Promise.reject(new Error('Tên ngành không được trống'))),
-  togglePlat: run((code, p) => {
-    const sc = Object.assign({}, SES.co.industries.find(x => x.code === code).shopCounts);
-    sc[p] = sc[p] > 0 ? 0 : 1; return A.saveInd(code, { shopCounts: sc });
-  }),
-  shop: run((code, p, d) => {
-    const sc = Object.assign({}, SES.co.industries.find(x => x.code === code).shopCounts);
-    sc[p] = Math.max(0, Math.min(20, (sc[p] || 0) + d)); return A.saveInd(code, { shopCounts: sc });
-  }),
-  addInd: run(async () => { const r = await post('/api/company/industries', { name: 'Ngành mới', shopCounts: { SHO: 1 } }); await refreshCompany(); return 'Đã thêm ngành hàng ' + r.code; }),
-  delInd: run(async code => {
-    if (!confirm('Xóa ngành “' + indName(code) + '”?')) return;
-    await del('/api/company/industries/' + encodeURIComponent(code)); await refreshCompany(); return 'Đã xóa ngành hàng';
-  }),
+  obAddPlat() { const p = PKEYS.find(x => !ui.obPlats.includes(x)); if (p) A.obPlat(p); },
+  obCount(p, n) {
+    const mine = ui.obShops.filter(s => s.platform === p);
+    if (n > mine.length) for (let i = mine.length; i < n; i++) ui.obShops.push(newShop(p));
+    else mine.slice(n).forEach(s => { ui.obShops.splice(ui.obShops.indexOf(s), 1); });
+    rerender();
+  },
+  obShop(i, k, v) { ui.obShops[i][k] = v; },
+  obInd(i, name, on) {
+    const a = ui.obShops[i].industries, k = a.indexOf(name);
+    if (on && k < 0) a.push(name); if (!on && k >= 0) a.splice(k, 1);
+    const el = $('#ms-' + i); if (el) el.innerHTML = a.length ? esc(a.join(', ')) : '<span class="muted">Chọn ngành hàng</span>';
+  },
+  obIndNew(i, v) { v = (v || '').trim(); if (!v) return; if (!ui.obShops[i].industries.includes(v)) ui.obShops[i].industries.push(v); rerender(); },
+  obDel(i) {
+    const p = ui.obShops[i].platform; ui.obShops.splice(i, 1);
+    if (!ui.obShops.some(s => s.platform === p)) ui.obPlats = ui.obPlats.filter(x => x !== p);
+    rerender();
+  },
+  async saveShops() {
+    if (!ui.obShops.length) throw new Error('Chọn ít nhất một sàn thương mại điện tử');
+    const bad = ui.obShops.findIndex(s => !s.industries.length);
+    if (bad >= 0) throw new Error(`Shop ${ui.obShops[bad].name || pname(ui.obShops[bad].platform)} chưa chọn ngành hàng`);
+    await put('/api/company/shops', { shops: ui.obShops.map(s => ({ id: s.id || null, platform: s.platform, name: s.name.trim() || null, type: s.type, isNew: !!s.isNew, industries: s.industries })) });
+    await refreshCompany(); initObShops();
+  },
   async next(step) {
     try {
       if (step === 1) await A.saveCompanyData();
-      if (step === 2 && !SES.co.industries.some(x => PKEYS.some(p => x.shopCounts[p] > 0))) return toast('Chọn ít nhất một sàn đang hoạt động');
-      if (step === 3 && !SES.co.connected) return toast('Hãy kết nối gian hàng (dùng file mẫu cho MVP)');
-      if (step === 4 && !SES.co.dataFile) return toast('Hãy tải lên file dữ liệu hoặc dùng dữ liệu mẫu');
+      if (step === 2) await A.saveShops();
+      if (step === 3 && !SES.co.shops.some(s => s.dataSkus > 0) && !SES.co.dataFile) return toast('Hãy tải lên dữ liệu gian hàng hoặc dùng dữ liệu mẫu');
       go('#/onboarding/' + (step + 1));
     } catch (e) { toast(e.message); }
   },
-  connectAll: run(async () => { SES.co = await put('/api/company/onboarding', { connected: true }); return 'Đã kết nối tất cả gian hàng (chế độ file mẫu)'; }),
   finish: run(async () => { SES.co = await put('/api/company/onboarding', { onboarded: true }); go('#/dashboard'); }, false),
 
-  // --- Dữ liệu (M3) ---
+  // --- Dữ liệu: file chung và file từng shop ---
   pickFile() { $('#file').click(); },
   onFile: run(async input => {
     const f = input.files[0]; if (!f) return;
-    if (!/\.(csv|xlsx)$/i.test(f.name)) throw new Error('Chỉ hỗ trợ file .csv hoặc .xlsx');
-    if (f.size > 20 * 1024 * 1024) throw new Error('File vượt quá 20MB');
+    checkDataFile(f);
     const form = new FormData(); form.append('file', f);
     ui.upload = await api('/api/data/upload', { method: 'POST', form });
     await refreshCompany(); await ensureSkus(true);
     return `Đã tải lên và chuẩn hóa ${f.name}: ${ui.upload.skus} SKU`;
+  }),
+  shopFile: run(async (id, input) => {
+    const f = input.files[0]; if (!f) return;
+    checkDataFile(f);
+    const form = new FormData(); form.append('file', f);
+    ui.upload = await api(`/api/company/shops/${id}/file`, { method: 'POST', form });
+    await refreshCompany(); await ensureSkus(true);
+    return `Đã tải dữ liệu ${ui.upload.shop.code}: ${ui.upload.skus} SKU`;
   }),
   sampleData: run(async () => {
     const r = await post('/api/data/sample');
@@ -290,10 +318,12 @@ const A = {
     await refreshCompany(); await ensureSkus(true);
     return 'Đã nạp dữ liệu mẫu (có gắn nhãn mô phỏng)';
   }),
-  async template() {
+  async template(shopId, format) {
     try {
-      const b = await api('/api/data/template', { blob: true });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'mau-du-lieu-platform-shock.csv'; a.click(); URL.revokeObjectURL(a.href);
+      const fmtx = format === 'xlsx' ? 'xlsx' : 'csv';
+      const b = await api(`/api/data/template?format=${fmtx}${shopId ? '&shopId=' + shopId : ''}`, { blob: true });
+      const shop = shopId && SES.co.shops.find(s => s.id === shopId);
+      download(b, `mau-du-lieu-${shop ? shop.code : 'platform-shock'}.${fmtx}`);
     } catch (e) { toast(e.message); }
   },
 
@@ -404,8 +434,8 @@ function viewLogin() {
   </form></section></div>`;
 }
 
-// ---------- Onboarding (M2, M3) ----------
-const STEPS = ['Thông tin công ty', 'Thiết lập kinh doanh', 'Kết nối gian hàng', 'Nhập dữ liệu', 'Hoàn tất'];
+// ---------- Onboarding: Thông tin công ty → Thông tin kinh doanh → Nhập dữ liệu gian hàng → Hoàn tất ----------
+const STEPS = ['Thông tin công ty', 'Thông tin kinh doanh', 'Nhập dữ liệu gian hàng', 'Hoàn tất'];
 function stepper(cur) {
   return `<div class="stepper">${STEPS.map((s, i) => {
     const n = i + 1, st = n < cur ? 'done' : n === cur ? 'on' : '';
@@ -413,56 +443,113 @@ function stepper(cur) {
   }).join('')}</div>`;
 }
 const coCode = () => (ui.coEdit && ui.coEdit.code) || SES.co.code || 'ABC';
-function shopCodes(ind, p) { const n = ind.shopCounts[p] || 0; return Array.from({ length: n }, (_, i) => `${coCode()}-${ind.code}-${p}-${pad(i + 1)}`); }
-function allShops() { const r = []; SES.co.industries.forEach(ind => PKEYS.forEach(p => shopCodes(ind, p).forEach(c => r.push({ code: c, p, ind })))); return r; }
-function initCoEdit() { const c = SES.co; ui.coEdit = { name: c.name, code: c.code, scale: c.scale, taxCode: c.taxCode || '' }; }
+const OPTS = () => ui.opts || { businessTypes: [], categories: [] };
+async function ensureOpts() { if (!ui.opts) ui.opts = await api('/api/company/options'); }
+function initCoEdit() {
+  const c = SES.co;
+  ui.coEdit = { name: c.name || '', code: c.code || '', businessType: c.businessType || '', taxCode: c.taxCode || '', representative: c.representative || '', phone: c.phone || '', contactEmail: c.contactEmail || '' };
+}
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+function checkDataFile(f) {
+  if (!/\.(csv|xlsx)$/i.test(f.name)) throw new Error('Chỉ hỗ trợ file .csv hoặc .xlsx');
+  if (f.size > 20 * 1024 * 1024) throw new Error('File vượt quá 20MB');
+}
+const SHOP_TYPE = { normal: 'Shop thường', mall: 'Mall' };
+const PLAT_MARK = p => `<span class="pmark ${p}" aria-hidden="true">${{ SHO: 'S', TTK: 'T', LAZ: 'L' }[p]}</span>`;
 
-function companyCard(editable) {
-  const c = ui.coEdit;
-  return `<section class="card"><div class="card-h"><div class="title">${ic('building-2')}<h2>Thông tin công ty</h2></div></div>
-  <div class="grid g2" style="align-items:start">
-    <div class="row" style="align-items:flex-start;gap:20px">
-      <div style="width:120px;height:96px;border-radius:14px;background:var(--p-50);display:grid;place-items:center;flex:none;font-weight:800;font-size:26px;color:var(--p-700)"><span data-code>${esc(coCode())}</span></div>
-      <div class="stack-sm" style="flex:1;min-width:0">
-        ${editable ? `
-        <div class="field"><label for="co-name">Tên công ty</label><input class="input" id="co-name" value="${esc(c.name)}" oninput="A.co('name',this.value)"></div>
-        <div class="grid g2" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
-          <div class="field"><label for="co-code">Mã công ty (tên tắt)</label><input class="input" id="co-code" value="${esc(c.code)}" maxlength="6" oninput="A.coLive(this)"></div>
-          <div class="field"><label for="co-tax">Mã số thuế</label><input class="input" id="co-tax" value="${esc(c.taxCode)}" oninput="A.co('taxCode',this.value)"></div>
-        </div>
-        <div class="field"><label for="co-scale">Quy mô</label><select class="input" id="co-scale" onchange="A.co('scale',this.value)">${['Hộ kinh doanh', 'Doanh nghiệp vừa và nhỏ', 'Doanh nghiệp lớn'].map(x => `<option ${x === c.scale ? 'selected' : ''}>${x}</option>`).join('')}</select></div>`
-        : `<h3>${esc(SES.co.name)}</h3><div class="small muted">Mã công ty: <b class="bold" style="color:var(--ink)">CT-${esc(SES.co.code)}</b></div><div class="small muted">Quy mô: ${esc(SES.co.scale)}</div>`}
+/** Form thông tin công ty. locked = chỉ xem (trang Quản lý doanh nghiệp trước khi xác thực). */
+function companyForm(locked, headRight = '') {
+  const c = ui.coEdit, dis = locked ? 'disabled' : '';
+  const f = (id, label, key, ph, req, type = 'text') => `<div class="field"><label for="${id}">${label}${req ? ' *' : ''}</label>
+    <input class="input" id="${id}" type="${type}" value="${esc(c[key])}" placeholder="${ph}" ${dis} oninput="A.co('${key}',this.value)"></div>`;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('building-2')}<div><h2>Thông tin công ty</h2><p class="small muted">Thông tin cơ bản để thiết lập không gian quản lý doanh nghiệp.</p></div></div>${headRight}</div>
+    <div class="stack">
+      ${f('co-name', 'Tên công ty / đơn vị kinh doanh', 'name', 'Nhập tên công ty hoặc hộ kinh doanh', 1)}
+      <div class="grid g2c">
+        <div class="field"><label for="co-code">Mã công ty (tên viết tắt) *</label><input class="input" id="co-code" value="${esc(c.code)}" maxlength="6" placeholder="Ví dụ: ADB" ${dis} oninput="A.coLive(this)"></div>
+        ${f('co-tax', 'Mã số thuế', 'taxCode', 'Nhập mã số thuế (không bắt buộc)')}
       </div>
-    </div>
-    <div class="hint">${ic('lightbulb')}<span>Một tài khoản có thể quản lý nhiều ngành hàng, nhiều shop và nhiều sàn cùng lúc. Mã công ty dùng để tự sinh mã shop.</span></div>
-  </div></section>`;
+      <div class="field"><label for="co-type">Loại hình kinh doanh *</label><select class="input" id="co-type" ${dis} onchange="A.co('businessType',this.value)">
+        <option value="">Chọn loại hình</option>${OPTS().businessTypes.map(x => `<option ${x === c.businessType ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      <div class="grid g2c">${f('co-rep', 'Người đại diện / phụ trách', 'representative', 'Họ và tên')}${f('co-phone', 'Số điện thoại liên hệ', 'phone', 'Nhập số điện thoại', 0, 'tel')}</div>
+      ${f('co-email', 'Email liên hệ', 'contactEmail', 'Email doanh nghiệp', 0, 'email')}
+      <p class="xs muted">* Trường bắt buộc. Các trường thông tin liên hệ và mã số thuế có thể để trống.</p>
+    </div></section>`;
 }
 
-function industryEditor() {
-  const code = esc(coCode());
-  return `<section class="card"><div class="card-h"><div class="title">${ic('boxes')}<h2>Ngành hàng của bạn</h2></div>
-    <button class="btn btn-primary btn-sm" onclick="A.addInd()">${ic('plus')} Thêm ngành hàng</button></div>
-  <p class="small muted" style="margin:-8px 0 16px">Tích chọn sàn đang hoạt động và nhập số lượng shop. Mã shop được sinh tự động. Thay đổi được lưu ngay.</p>
-  <div class="grid g2">${SES.co.industries.map((ind, i) => `
-    <div class="ind-card">
-      <div class="ind-h">${ic(i % 2 ? 'sparkle' : 'shirt')}<input aria-label="Tên ngành" value="${esc(ind.name)}" onchange="A.indName(${js(ind.code)},this.value)"><span class="badge">Mã: ${esc(ind.code)}</span>
-        <button class="icon-btn" aria-label="Xóa ngành" onclick="A.delInd(${js(ind.code)})">${ic('trash-2')}</button></div>
-      <div class="ind-cols">${PKEYS.map(p => {
-        const on = ind.shopCounts[p] > 0;
-        return `<div class="ind-col ${p} ${on ? '' : 'off'}">
-          <label class="check pname"><input type="checkbox" ${on ? 'checked' : ''} onchange="A.togglePlat(${js(ind.code)},'${p}')"> ${plat(p)}</label>
-          <div class="shopcount"><button aria-label="Bớt shop" onclick="A.shop(${js(ind.code)},'${p}',-1)">−</button><span>${ind.shopCounts[p] || 0} shop</span><button aria-label="Thêm shop" onclick="A.shop(${js(ind.code)},'${p}',1)">+</button></div>
-          ${shopCodes(ind, p).map(c => `<span class="chip-code">${esc(c)}</span>`).join('')}
-        </div>`;
-      }).join('')}</div>
-    </div>`).join('')}</div>
-  <div class="grid g2" style="margin-top:16px">
-    <div class="card flat" style="background:var(--p-50);border:none"><div class="row" style="margin-bottom:12px">${ic('key-round')}<h3>Quy tắc đặt mã shop</h3></div>
-      <div class="row wrap" style="gap:24px"><div class="code-rule"><span data-code>${code}</span>-<span>NGA</span>-<span>SHO</span>-<span>001</span></div>
-      <ul class="small" style="margin:0;padding-left:18px"><li><b data-code>${code}</b>: mã công ty</li><li>NGA/NGB: mã ngành hàng</li><li>SHO/TTK/LAZ: mã sàn</li><li>001: số thứ tự shop</li></ul></div></div>
-    <div class="card flat" style="background:var(--p-50);border:none"><div class="row" style="margin-bottom:12px">${ic('star')}<h3>Ví dụ minh họa</h3></div>
-      <div class="stack-sm small"><div><b>${code}-NGA-SHO-001</b> → Shop Thời trang trên Shopee</div><div><b>${code}-NGB-TTK-002</b> → Shop Mỹ phẩm thứ 2 trên TikTok Shop</div></div></div>
-  </div></section>`;
+// Bước 2 – trạng thái đang soạn (lưu khi bấm Tiếp tục)
+function newShop(p) { return { id: null, seq: null, platform: p, name: '', type: 'normal', isNew: true, industries: [], dataSkus: 0 }; }
+function initObShops() {
+  ui.obShops = SES.co.shops.map(s => ({ id: s.id, seq: s.seq, platform: s.platform, name: s.name, type: s.type, isNew: s.isNew, industries: s.industryNames.slice(), dataSkus: s.dataSkus }));
+  ui.obPlats = PKEYS.filter(p => ui.obShops.some(s => s.platform === p));
+}
+/** Lựa chọn ngành: ngành đã có của doanh nghiệp + danh mục chuẩn chưa dùng. */
+function industryOptions(extra) {
+  const own = SES.co.industries, used = new Set(own.map(i => i.category));
+  const opts = own.map(i => i.name).concat(OPTS().categories.filter(c => !used.has(c)));
+  (extra || []).forEach(x => { if (!opts.includes(x)) opts.push(x); });
+  return opts;
+}
+/** Thanh xổ xuống chọn nhiều ngành hàng (không vẽ lại trang khi tích chọn). */
+function multiSelect(idx, chosen, onChange = 'A.obInd', onNew = 'A.obIndNew') {
+  return `<details class="ms"><summary><span id="ms-${idx}">${chosen.length ? esc(chosen.join(', ')) : '<span class="muted">Chọn ngành hàng</span>'}</span>${ic('chevron-down')}</summary>
+    <div class="ms-pop">${industryOptions(chosen).map(o => `<label><input type="checkbox" ${chosen.includes(o) ? 'checked' : ''} onchange="${onChange}(${idx},${js(o)},this.checked)">${esc(o)}</label>`).join('')}
+      <input class="input input-sm" style="margin:6px;width:calc(100% - 12px)" placeholder="Ngành khác… (Enter)" aria-label="Thêm ngành khác" onkeydown="if(event.key==='Enter'){event.preventDefault();${onNew}(${idx},this.value)}"></div></details>`;
+}
+/** Mã shop xem trước: shop đã lưu giữ STT, shop mới lấy STT tiếp theo của sàn. */
+function previewCodes() {
+  const map = {};
+  PKEYS.forEach(p => {
+    let max = Math.max(0, ...ui.obShops.filter(s => s.platform === p && s.seq).map(s => s.seq));
+    ui.obShops.forEach((s, i) => { if (s.platform === p) map[i] = `${coCode()}-${p}-${pad(s.seq || ++max)}`; });
+  });
+  return map;
+}
+function businessEditor() {
+  const plats = ui.obPlats, codes = previewCodes();
+  const body = plats.map(p => {
+    const list = ui.obShops.map((s, i) => [s, i]).filter(([s]) => s.platform === p);
+    return list.map(([s, i], k) => `<tr>
+      ${k === 0 ? `<td rowspan="${list.length}"><span class="row" style="gap:8px">${PLAT_MARK(p)}<b>${pname(p)}</b></span></td>
+        <td rowspan="${list.length}"><select class="input input-sm" aria-label="Số lượng shop ${pname(p)}" onchange="A.obCount('${p}',+this.value)">${Array.from({ length: 20 }, (_, n) => `<option value="${n + 1}" ${n + 1 === list.length ? 'selected' : ''}>${n + 1} shop</option>`).join('')}</select></td>` : ''}
+      <td style="min-width:240px"><div class="row" style="gap:8px"><span class="xs bold nowrap">Shop ${k + 1}</span>
+          <select class="input input-sm" aria-label="Loại shop" onchange="A.obShop(${i},'type',this.value)">${Object.entries(SHOP_TYPE).map(([v, l]) => `<option value="${v}" ${s.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <span class="badge ${s.id ? 'grey' : 'ok'}">${s.id ? 'Đã lưu' : 'Mới'}</span></div>
+        <input class="input input-sm" style="width:100%;margin-top:6px" placeholder="Tên shop" value="${esc(s.name)}" aria-label="Tên shop" oninput="A.obShop(${i},'name',this.value)">
+        <div class="xs muted" style="margin-top:4px">Mã shop: <b>${esc(codes[i])}</b></div></td>
+      <td style="min-width:240px">${multiSelect(i, s.industries)}</td>
+      <td><button class="icon-btn" aria-label="Xóa shop" onclick="A.obDel(${i})">${ic('trash-2')}</button></td></tr>`).join('');
+  }).join('');
+  return `<section class="card"><div class="card-h"><div class="title">${ic('store')}<div><h2>Chọn sàn thương mại điện tử</h2><p class="small muted">Bạn có thể chọn một hoặc nhiều sàn để quản lý.</p></div></div></div>
+    <div class="grid g3">${PKEYS.map(p => `<label class="pcard ${p} ${plats.includes(p) ? 'on' : ''}"><span class="row" style="gap:10px">${PLAT_MARK(p)}<b>${pname(p)}</b></span>
+      <input type="checkbox" ${plats.includes(p) ? 'checked' : ''} onchange="A.obPlat('${p}')" aria-label="Chọn sàn ${pname(p)}"></label>`).join('')}</div></section>
+  <section class="card"><div class="card-h"><div class="title">${ic('list-plus')}<div><h2>Khai báo số lượng shop và ngành hàng kinh doanh</h2><p class="small muted">Chọn số lượng shop trên từng sàn và điền thông tin chi tiết cho từng shop.</p></div></div></div>
+    ${plats.length ? `<div class="table-wrap"><table class="t"><tr><th>Sàn</th><th>Số lượng shop</th><th>Thông tin shop</th><th>Ngành hàng kinh doanh</th><th></th></tr>${body}</table></div>` : '<div class="empty">Chọn ít nhất một sàn ở trên để khai báo shop.</div>'}
+    ${plats.length < PKEYS.length ? `<button class="addrow" onclick="A.obAddPlat()">${ic('plus')} Thêm sàn khác</button>` : ''}
+    <div class="grid g2" style="margin-top:16px">
+      <div class="hint">${ic('info')}<div><b>Lưu ý</b><br>• Bạn có thể chọn nhiều sàn và khai báo nhiều shop trên cùng một sàn.<br>• Mỗi shop có thể kinh doanh nhiều ngành hàng.</div></div>
+      <div class="card flat" style="background:var(--p-50);border:none"><div class="row" style="margin-bottom:8px">${ic('key-round')}<b>Quy tắc đặt mã shop (tự động)</b></div>
+        <div class="code-rule"><span data-code>${esc(coCode())}</span>-<span>SHO</span>-<span>001</span></div>
+        <p class="xs muted" style="margin-top:8px">Mã công ty – mã sàn (SHO/TTK/LAZ) – số thứ tự shop trên sàn.</p></div>
+    </div></section>`;
+}
+
+/** Bảng nhập dữ liệu theo từng shop: Mã shop | Sàn | Tải file | Trạng thái. */
+function shopDataTable() {
+  const shops = SES.co.shops, u = ui.upload;
+  return `<section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Nhập dữ liệu gian hàng</h2></div>
+      <div class="row wrap"><button class="btn btn-ghost btn-sm" onclick="A.template(null,'xlsx')">${ic('download')} File Excel mẫu</button><button class="btn btn-soft btn-sm" onclick="A.sampleData()">${ic('database')} Dùng dữ liệu mẫu</button></div></div>
+    <div class="hint" style="margin-bottom:16px">${ic('info')}<span>Tải file dữ liệu <b>riêng cho từng shop</b> (Excel .xlsx hoặc .csv, tối đa 20MB). File mẫu của mỗi shop đã điền sẵn sàn và mã shop; cột bắt buộc: <code>sku</code>, <code>gia_ban</code>, <code>gia_von</code>. Kết nối API trực tiếp với sàn sẽ có ở Giai đoạn 2.</span></div>
+    <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Tên shop</th><th>Tải file</th><th>Trạng thái</th></tr>
+    ${shops.map(s => `<tr><td class="bold">${esc(s.code)}</td><td>${plat(s.platform)}</td><td class="small">${esc(s.name)} <span class="badge grey">${SHOP_TYPE[s.type]}</span></td>
+      <td><div class="row wrap" style="gap:6px"><label class="btn btn-primary btn-sm">${ic('upload')} ${s.dataFile ? 'Cập nhật file' : 'Tải file'}<input type="file" hidden accept=".csv,.xlsx" aria-label="Tải file ${esc(s.code)}" onchange="A.shopFile(${s.id},this)"></label>
+        <button class="btn btn-ghost btn-sm" onclick="A.template(${s.id},'xlsx')">${ic('file-down')} File mẫu</button></div></td>
+      <td>${s.dataFile ? `<span class="badge ok">Đã tải lên</span><div class="xs muted">${esc(s.dataFile)} · ${s.dataSkus} SKU</div>`
+        : s.dataSkus ? `<span class="badge ok">Có dữ liệu</span><div class="xs muted">${s.dataSkus} SKU (dữ liệu chung)</div>` : '<span class="badge grey">Chưa có dữ liệu</span>'}</td></tr>`).join('')
+      || '<tr><td colspan="5" class="empty">Chưa có gian hàng – quay lại bước Thông tin kinh doanh.</td></tr>'}
+    </table></div>
+    ${u && u.warnings && u.warnings.length ? `<div class="hint warn" style="margin-top:12px">${ic('alert-triangle')}<div class="small">${u.warnings.map(esc).join('<br>')}</div></div>` : ''}
+  </section>`;
 }
 
 const DATA_GROUPS = [
@@ -493,45 +580,38 @@ function uploadBlock() {
     <div class="table-wrap"><table class="t"><tr><th>Tên cột trong file</th><th>Trường chuẩn</th></tr>${u.mapping.map(m => `<tr><td>${esc(m.sourceColumn)}</td><td><code>${esc(m.field)}</code></td></tr>`).join('')}</table></div></div>` : ''}`;
 }
 
-LOAD.onboarding = async () => { await refreshCompany(); if (!ui.coEdit) initCoEdit(); };
+LOAD.onboarding = async () => { await Promise.all([refreshCompany(), ensureOpts()]); if (!ui.coEdit) initCoEdit(); if (!ui.obShops) initObShops(); };
 function viewOnboarding(step) {
-  step = Math.min(5, Math.max(1, step || 1));
+  step = Math.min(STEPS.length, Math.max(1, step || 1));
   if (!ui.coEdit) initCoEdit();
+  if (!ui.obShops) initObShops();
   let body = '';
-  if (step === 1) body = companyCard(true);
-  if (step === 2) body = companyCard(false) + industryEditor();
-  if (step === 3) {
-    const shops = allShops();
-    body = `<section class="card"><div class="card-h"><div class="title">${ic('plug')}<h2>Kết nối gian hàng</h2></div>
-      <button class="btn btn-primary btn-sm" onclick="A.connectAll()" ${SES.co.connected ? 'disabled' : ''}>${ic('link')} ${SES.co.connected ? 'Đã kết nối' : 'Kết nối tất cả bằng file mẫu'}</button></div>
-      <div class="hint" style="margin-bottom:16px">${ic('info')}<span>MVP dùng file dữ liệu mẫu / mô phỏng. Kết nối API trực tiếp với sàn sẽ có ở Giai đoạn 2 theo phạm vi quyền truy cập được hỗ trợ.</span></div>
-      <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Ngành</th><th>Phương thức</th><th>Trạng thái</th></tr>
-      ${shops.map(x => `<tr><td class="bold">${esc(x.code)}</td><td>${plat(x.p)}</td><td>${esc(x.ind.name)}</td><td><select class="input input-sm" aria-label="Phương thức kết nối"><option>File mẫu (MVP)</option><option disabled>API sàn (Giai đoạn 2)</option></select></td>
-      <td>${SES.co.connected ? '<span class="badge ok">Đã kết nối</span>' : '<span class="badge grey">Chưa kết nối</span>'}</td></tr>`).join('')}</table></div></section>`;
-  }
-  if (step === 4) body = `<section class="card"><div class="card-h"><div class="title">${ic('file-spreadsheet')}<h2>Nhập dữ liệu kinh doanh</h2></div></div>${uploadBlock()}</section>`;
-  if (step === 5) body = `<section class="card" style="text-align:center;padding:48px 24px"><div id="fin" class="stack" style="max-width:520px;margin:0 auto;align-items:center">
+  if (step === 1) body = companyForm(false);
+  if (step === 2) body = businessEditor();
+  if (step === 3) body = shopDataTable();
+  if (step === 4) body = `<section class="card" style="text-align:center;padding:48px 24px"><div id="fin" class="stack" style="max-width:520px;margin:0 auto;align-items:center">
       <div class="kpi"><span class="k-ico" style="width:64px;height:64px;border-radius:20px;margin:0 auto">${ic('sparkles')}</span></div>
       <h2 style="font-size:22px">AI đang phân tích tình hình kinh doanh…</h2>
-      <p class="muted">Doanh thu, lợi nhuận từng SKU trên từng sàn, hiệu quả quảng cáo – khuyến mãi và tồn kho. Kết quả tạo Baseline để so sánh khi chính sách thay đổi.</p>
+      <p class="muted">Doanh thu, lợi nhuận từng SKU trên từng shop và sàn, hiệu quả quảng cáo – khuyến mãi và tồn kho. Kết quả tạo Baseline để so sánh khi chính sách thay đổi.</p>
       <div class="progress" style="width:100%"><i id="bar"></i></div>
       <div id="fin-steps" class="stack-sm small" style="text-align:left;width:100%"></div>
       <button class="btn btn-primary btn-lg" id="fin-btn" onclick="A.finish()" hidden>Vào Dashboard ${ic('arrow-right')}</button>
     </div></section>`;
+  const last = STEPS.length;
   return `<div style="min-height:100vh;display:flex;flex-direction:column">
     <header class="topbar" style="flex-wrap:wrap"><a class="brand" href="#/onboarding/1" style="padding:0"><span class="logo">${ic('bar-chart-3')}</span></a>
-      <div class="t-title"><h1>${step === 2 ? 'Thiết lập thông tin kinh doanh' : STEPS[step - 1]}</h1><p>Cấu hình doanh nghiệp, ngành hàng và các gian hàng của bạn để bắt đầu phân tích đa sàn.</p></div>
+      <div class="t-title"><h1>${STEPS[step - 1]}</h1><p>Cấu hình doanh nghiệp, các sàn, gian hàng và ngành hàng để bắt đầu phân tích đa sàn.</p></div>
       <button class="btn btn-ghost btn-sm" onclick="A.logout()">${ic('log-out')} Thoát</button></header>
     <main class="content" style="margin:0 auto">
       ${stepper(step)}
       ${body}
-      ${step < 5 ? `<div class="footer-bar">${step > 1 ? `<a class="btn btn-ghost btn-lg" href="#/onboarding/${step - 1}">${ic('arrow-left')} Quay lại</a>` : '<span></span>'}
+      ${step < last ? `<div class="footer-bar">${step > 1 ? `<a class="btn btn-ghost btn-lg" href="#/onboarding/${step - 1}">${ic('arrow-left')} Quay lại</a>` : '<span></span>'}
         <button class="btn btn-primary btn-lg" onclick="A.next(${step})">Tiếp tục ${ic('arrow-right')}</button></div>` : ''}
     </main></div>`;
 }
 AFTER.onboarding = () => {
   if (!$('#fin')) return;
-  const steps = ['Đọc dữ liệu & chuẩn hóa giữa các sàn', 'Tính doanh thu, chi phí, lợi nhuận từng SKU', 'Đánh giá hiệu quả quảng cáo & khuyến mãi', 'Phân tích tốc độ tiêu thụ & tồn kho', 'Tạo Baseline để so sánh khi chính sách thay đổi'];
+  const steps = ['Đọc dữ liệu từng gian hàng & chuẩn hóa giữa các sàn', 'Tính doanh thu, chi phí, lợi nhuận từng SKU', 'Đánh giá hiệu quả quảng cáo & khuyến mãi', 'Phân tích tốc độ tiêu thụ & tồn kho', 'Tạo Baseline để so sánh khi chính sách thay đổi'];
   let i = 0;
   const tick = () => {
     if (!$('#fin-steps')) return;
@@ -541,6 +621,7 @@ AFTER.onboarding = () => {
   };
   tick();
 };
+
 
 // ---------- Dashboard (M4) ----------
 function kpi(icon, label, val, sub, tone) {
@@ -590,12 +671,11 @@ AFTER.dashboard = () => {
 };
 
 // ---------- Business ----------
-LOAD.business = async () => { await refreshCompany(); initCoEdit(); D.shops = await api('/api/company/shops'); };
-VIEWS.business = () => `<form onsubmit="A.saveCompany(event)">${companyCard(true)}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn btn-primary">${ic('save')} Lưu thông tin</button></div></form>
-  ${industryEditor()}
-  <section class="card"><div class="card-h"><div class="title">${ic('store')}<h2>Danh sách gian hàng (${D.shops.length})</h2></div><span class="badge ${SES.co.connected ? 'ok' : 'grey'}">${SES.co.connected ? 'Đã kết nối bằng file mẫu' : 'Chưa kết nối'}</span></div>
-    <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Ngành hàng</th><th>Nguồn dữ liệu</th><th>Cập nhật</th></tr>
-    ${D.shops.map(x => `<tr><td class="bold">${esc(x.code)}</td><td>${plat(x.platform)}</td><td>${esc(x.industryName)}</td><td class="small">${esc(x.source)}</td><td class="small muted">${SES.co.dataUpdatedAt ? new Date(SES.co.dataUpdatedAt).toLocaleDateString('vi-VN') : '—'}</td></tr>`).join('')}</table></div></section>`;
+LOAD.business = async () => { await Promise.all([refreshCompany(), ensureOpts()]); initCoEdit(); };
+VIEWS.business = () => `${companyForm(true)}
+  <section class="card"><div class="card-h"><div class="title">${ic('store')}<h2>Danh sách gian hàng (${SES.co.shops.length})</h2></div></div>
+    <div class="table-wrap"><table class="t"><tr><th>Mã shop</th><th>Sàn</th><th>Tên shop</th><th>Ngành hàng</th><th>File dữ liệu</th></tr>
+    ${SES.co.shops.map(x => `<tr><td class="bold">${esc(x.code)}</td><td>${plat(x.platform)}</td><td class="small">${esc(x.name)} <span class="badge grey">${SHOP_TYPE[x.type]}</span></td><td class="small">${esc(x.industryNames.join(', '))}</td><td class="small">${esc(x.dataFile || (x.dataSkus ? x.dataSkus + ' SKU' : '—'))}</td></tr>`).join('')}</table></div></section>`;
 
 // ---------- SKU ----------
 LOAD.sku = async () => {

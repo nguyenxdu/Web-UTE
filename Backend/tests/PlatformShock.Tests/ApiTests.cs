@@ -139,29 +139,127 @@ public class ApiTests(ApiFactory f) : IClassFixture<ApiFactory>
         // Mã công ty gợi ý từ tên: bỏ "Công ty TNHH" và từ có dấu → "XYZ"
         Assert.Equal("XYZ", me.GetProperty("company").GetProperty("code").GetString());
 
-        // Chưa kết nối + chưa có dữ liệu → không cho hoàn tất
+        // Chưa có shop + chưa có dữ liệu → không cho hoàn tất
         var early = await c.PutAsJsonAsync("/api/company/onboarding", new { onboarded = true });
         Assert.Equal(HttpStatusCode.BadRequest, early.StatusCode);
-        Assert.Contains("kết nối gian hàng", await early.Content.ReadAsStringAsync());
+        Assert.Contains("gian hàng", await early.Content.ReadAsStringAsync());
 
-        // Bước 2: thông tin doanh nghiệp + ngành
-        await Json(await c.PutAsJsonAsync("/api/company", new { name = "Gấu Bông XYZ", code = "xyz", taxCode = "0312345678" }));
+        // Bước 1: thông tin công ty (tên*, mã*, loại hình*, MST/liên hệ không bắt buộc)
+        var co = await Json(await c.PutAsJsonAsync("/api/company", new
+        {
+            name = "Gấu Bông XYZ", code = "xyz", businessType = "Công ty TNHH", taxCode = "", representative = "Trần Văn A",
+            phone = "0901 234 567", contactEmail = "lienhe@xyz.vn",
+        }));
+        Assert.Equal("XYZ", co.GetProperty("code").GetString());
+        Assert.Equal("Trần Văn A", co.GetProperty("representative").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/company", new { name = "X", code = "QUÁ-DÀI-1234" })).StatusCode);
-        var ind = await Json(await c.PostAsJsonAsync("/api/company/industries", new { name = "Đồ chơi", shopCounts = new { SHO = 2, TTK = 1 } }));
-        Assert.Equal("NGC", ind.GetProperty("code").GetString());
-        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/company/industries", new { name = "X", shopCounts = new { SHO = 99 } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/company", new { name = "X", code = "XYZ", businessType = "Không có" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/company", new { name = "X", code = "XYZ", contactEmail = "sai-email" })).StatusCode);
+        var opts = await Json(await c.GetAsync("/api/company/options"));
+        Assert.Contains(opts.GetProperty("categories").EnumerateArray(), x => x.GetString() == "Vẻ đẹp");
 
-        var shops = await Json(await c.GetAsync("/api/company/shops"));
-        Assert.Contains(shops.EnumerateArray(), s => s.GetProperty("code").GetString() == "XYZ-NGC-SHO-002");
+        // Bước 2: chọn sàn → số shop → mỗi shop: loại (mall/thường), tên, nhiều ngành; ngành mới theo tên được tạo tự động
+        var shops = await Json(await c.PutAsJsonAsync("/api/company/shops", new
+        {
+            shops = new object[]
+            {
+                new { platform = "SHO", name = "XYZ Shopee 1", type = "normal", industries = new[] { "NGA", "Mỹ phẩm" } },
+                new { platform = "SHO", name = "XYZ Mall", type = "mall", isNew = true, industries = new[] { "Đồ chơi trẻ em" } },
+                new { platform = "TTK", name = "XYZ TikTok", type = "normal", industries = new[] { "NGB" } },
+            },
+        }));
+        var list = shops.EnumerateArray().ToList();
+        Assert.Equal(["XYZ-SHO-001", "XYZ-SHO-002", "XYZ-TTK-001"], list.Select(s => s.GetProperty("code").GetString()!).ToArray());
+        Assert.Equal(["NGA", "NGB"], list[0].GetProperty("industries").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal("NGC", list[1].GetProperty("industries")[0].GetString()); // "Đồ chơi trẻ em" → ngành mới NGC
+        Assert.Equal("mall", list[1].GetProperty("type").GetString());
+        // Shop thiếu ngành / sàn sai → 400
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/company/shops", new { shops = new[] { new { platform = "SHO", industries = Array.Empty<string>() } } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/company/shops", new { shops = new[] { new { platform = "AMZ", industries = new[] { "NGA" } } } })).StatusCode);
 
-        await Json(await c.DeleteAsync("/api/company/industries/NGC"));
+        // Sửa lại: giữ shop 1 (theo id), bỏ shop Mall, thêm Lazada → mã STT không bị trùng
+        var id1 = list[0].GetProperty("id").GetInt32();
+        shops = await Json(await c.PutAsJsonAsync("/api/company/shops", new
+        {
+            shops = new object[]
+            {
+                new { id = id1, platform = "SHO", name = "XYZ Shopee chính", type = "normal", industries = new[] { "NGA" } },
+                new { id = list[2].GetProperty("id").GetInt32(), platform = "TTK", name = "XYZ TikTok", industries = new[] { "NGB" } },
+                new { platform = "LAZ", name = "XYZ Lazada", type = "mall", industries = new[] { "NGA", "NGB" } },
+            },
+        }));
+        list = shops.EnumerateArray().ToList();
+        Assert.Equal(["XYZ-SHO-001", "XYZ-TTK-001", "XYZ-LAZ-001"], list.Select(s => s.GetProperty("code").GetString()!).ToArray());
+        Assert.Equal(id1, list[0].GetProperty("id").GetInt32());
 
-        // Bước 3–4: kết nối + dữ liệu mẫu → hoàn tất
-        await Json(await c.PutAsJsonAsync("/api/company/onboarding", new { connected = true }));
+        // Bước 3: dữ liệu mẫu → SKU được phân bổ vào shop → hoàn tất
         var sample = await Json(await c.PostAsync("/api/data/sample", null));
         Assert.Equal(10, sample.GetProperty("skus").GetInt32());
+        shops = await Json(await c.GetAsync("/api/company/shops"));
+        Assert.All(shops.EnumerateArray(), s => Assert.True(s.GetProperty("dataSkus").GetInt32() > 0));
         var done = await Json(await c.PutAsJsonAsync("/api/company/onboarding", new { onboarded = true }));
         Assert.True(done.GetProperty("onboarded").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ShopFile_UploadViewDownloadReplaceDelete_AndTemplates()
+    {
+        var c = await Register(company: "Công ty ADB");
+        var shops = await Json(await c.PutAsJsonAsync("/api/company/shops", new
+        {
+            shops = new object[]
+            {
+                new { platform = "SHO", name = "ADB Shopee", industries = new[] { "NGA" } },
+                new { platform = "TTK", name = "ADB TikTok", industries = new[] { "NGA" } },
+            },
+        }));
+        var sho = shops[0].GetProperty("id").GetInt32();
+        var ttk = shops[1].GetProperty("id").GetInt32();
+
+        // File riêng từng shop: không cần cột sàn – mọi dòng tính cho sàn của shop
+        var csvSho = "sku,ten_san_pham,nganh,gia_ban,gia_von,ton_kho,so_luong_ban,ma_tren_san\nAO-1,Áo thun,Thời trang,150000,70000,100,40,SP-998\nAO-2,Áo khoác,NGA,300000,150000,50,10,\n";
+        using (var f1 = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(csvSho)), "file", "shopee.csv" } })
+        {
+            var up = await Json(await c.PostAsync($"/api/company/shops/{sho}/file", f1));
+            Assert.Equal(2, up.GetProperty("skus").GetInt32());
+            Assert.Equal("uploaded", up.GetProperty("shop").GetProperty("status").GetString());
+        }
+        var csvTtk = "sku,ten_san_pham,gia_ban,gia_von,ton_kho,so_luong_ban\nAO-1,Áo thun,155000,70000,60,25\n";
+        using (var f2 = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes(csvTtk)), "file", "tiktok.csv" } })
+            await Json(await c.PostAsync($"/api/company/shops/{ttk}/file", f2));
+
+        // SKU tổng hợp: sản lượng theo sàn = tổng các shop; tồn kho = tổng tồn các shop
+        var ao1 = await Json(await c.GetAsync("/api/skus/AO-1"));
+        Assert.Equal(40, ao1.GetProperty("sold").GetProperty("SHO").GetInt32());
+        Assert.Equal(25, ao1.GetProperty("sold").GetProperty("TTK").GetInt32());
+        Assert.Equal(160, ao1.GetProperty("stock").GetInt32());
+
+        // Xem dữ liệu shop + tải xuống file gốc
+        var data = await Json(await c.GetAsync($"/api/company/shops/{sho}/data"));
+        Assert.Equal("SP-998", data.GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("sku").GetString() == "AO-1").GetProperty("platformSku").GetString());
+        Assert.Equal(csvSho, Encoding.UTF8.GetString(await c.GetByteArrayAsync($"/api/company/shops/{sho}/file")));
+
+        // Cập nhật file shop Shopee: AO-2 không còn → chỉ còn ở dữ liệu cũ của shop → bị bỏ khỏi danh mục
+        using (var f3 = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes("sku,gia_ban,gia_von,so_luong_ban\nAO-1,150000,70000,55\n")), "file", "shopee-v2.csv" } })
+            await Json(await c.PostAsync($"/api/company/shops/{sho}/file", f3));
+        Assert.Equal(55, (await Json(await c.GetAsync("/api/skus/AO-1"))).GetProperty("sold").GetProperty("SHO").GetInt32());
+
+        // Xóa file shop TikTok → sản lượng TTK về 0, SKU vẫn còn vì còn bán ở Shopee
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/company/shops/{ttk}/file")).StatusCode);
+        Assert.Equal(0, (await Json(await c.GetAsync("/api/skus/AO-1"))).GetProperty("sold").GetProperty("TTK").GetInt32());
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync($"/api/company/shops/{ttk}/file")).StatusCode);
+
+        // File mẫu theo shop: CSV và Excel thật (đọc lại được)
+        var tplCsv = Encoding.UTF8.GetString(await c.GetByteArrayAsync($"/api/data/template?shopId={sho}"));
+        Assert.Contains("ADB-SHO-001", tplCsv);
+        var xlsx = await c.GetByteArrayAsync($"/api/data/template?shopId={ttk}&format=xlsx");
+        var table = PlatformShock.Api.Services.Import.TableReader.Read(new MemoryStream(xlsx), "x.xlsx");
+        Assert.Equal("platform", table[0][0]);
+        Assert.Equal("ADB-TTK-001", table[1][1]);
+
+        // Xóa shop → dữ liệu theo shop bị xóa
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/api/company/shops/{sho}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/skus/AO-1")).StatusCode);
     }
 
     // ---------------- Giai đoạn 2: dữ liệu ----------------

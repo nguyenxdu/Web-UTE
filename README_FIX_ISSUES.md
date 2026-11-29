@@ -14,14 +14,14 @@ Ký hiệu: `[x]` đã xong và có test · `[ ]` chưa làm.
 
 ## 1. NỘI DUNG 1 – Đăng nhập & thiết lập (onboarding)
 Luồng mới: **Thông tin công ty → Thông tin kinh doanh → Nhập dữ liệu gian hàng → Hoàn tất** (4 bước).
-- [ ] **OB-1** Bước 1 – Thông tin công ty: *Tên công ty / đơn vị kinh doanh\**, *Mã công ty (tên viết tắt)\**, *Mã số thuế* (không bắt buộc), *Loại hình kinh doanh\** (chọn), *Người đại diện / phụ trách*, *Số điện thoại liên hệ*, *Email liên hệ*; ghi chú “\* Trường bắt buộc”.
-- [ ] **OB-2** Bước 2 – Thông tin kinh doanh: chọn **một hoặc nhiều sàn** (thẻ Shopee / TikTok Shop / Lazada có checkbox).
-- [ ] **OB-3** Bảng “Khai báo số lượng shop và ngành hàng”: mỗi sàn chọn **số lượng shop** (1, 2, 3…) → hệ thống tự sinh số dòng.
-- [ ] **OB-4** Mỗi shop: **loại shop** (Mall / Shop thường), **tên shop**, **ngành hàng** (thanh xổ xuống chọn nhiều ngành), xóa dòng.
-- [ ] **OB-5** Nút **“+ Thêm sàn khác”**.
-- [ ] **OB-6** Quy tắc mã shop tự động: **mã công ty – mã sàn – số thứ tự shop** (VD `ADB-SHO-001`).
-- [ ] **OB-7** Bước 3 – Nhập dữ liệu gian hàng: bảng **Mã shop | Sàn | Tải file (file riêng cho từng shop) | Trạng thái**; có **file Excel/CSV mẫu**.
-- [ ] **OB-8** Bước 4 – Hoàn tất.
+- [x] **OB-1** Bước 1 – Thông tin công ty: *Tên công ty / đơn vị kinh doanh\**, *Mã công ty (tên viết tắt)\**, *Mã số thuế* (không bắt buộc), *Loại hình kinh doanh\** (chọn), *Người đại diện / phụ trách*, *Số điện thoại liên hệ*, *Email liên hệ*; ghi chú “\* Trường bắt buộc”.
+- [x] **OB-2** Bước 2 – Thông tin kinh doanh: chọn **một hoặc nhiều sàn** (thẻ Shopee / TikTok Shop / Lazada có checkbox).
+- [x] **OB-3** Bảng “Khai báo số lượng shop và ngành hàng”: mỗi sàn chọn **số lượng shop** (1, 2, 3…) → hệ thống tự sinh số dòng.
+- [x] **OB-4** Mỗi shop: **loại shop** (Mall / Shop thường), **tên shop**, **ngành hàng** (thanh xổ xuống chọn nhiều ngành), xóa dòng.
+- [x] **OB-5** Nút **“+ Thêm sàn khác”**.
+- [x] **OB-6** Quy tắc mã shop tự động: **mã công ty – mã sàn – số thứ tự shop** (VD `ADB-SHO-001`).
+- [x] **OB-7** Bước 3 – Nhập dữ liệu gian hàng: bảng **Mã shop | Sàn | Tải file (file riêng cho từng shop) | Trạng thái**; có **file Excel/CSV mẫu**.
+- [x] **OB-8** Bước 4 – Hoàn tất.
 
 ## 2. NỘI DUNG 2 – Tổng quan (Dashboard người bán)
 - [ ] **DB-1** Bộ lọc: **Thời gian** (7 ngày, 30 ngày, 3 tháng, 6 tháng, tùy chỉnh), **Sàn** (tất cả / từng sàn), **Gian hàng** (chọn một hoặc nhiều shop), **Ngành hàng**.

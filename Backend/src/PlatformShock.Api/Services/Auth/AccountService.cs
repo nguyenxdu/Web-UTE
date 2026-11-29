@@ -46,8 +46,10 @@ public sealed class AccountService(AppDbContext db)
     {
         if (await FindByEmailAsync(SeedData.DemoEmail) is not null) return;
         var user = await CreateAsync(SeedData.DemoEmail, SeedData.DemoPassword, "Công ty TNHH ABC Việt Nam", "Nguyễn Thị Trâm");
-        var c = await db.Companies.FindAsync(user.CompanyId);
-        c!.Code = "ABC"; c.TaxCode = "0312345678"; c.Connected = true; c.Onboarded = true;
+        var c = await db.Companies.Include(x => x.Shops).FirstAsync(x => x.Id == user.CompanyId);
+        c.Code = "ABC"; c.TaxCode = "0312345678"; c.Connected = true; c.Onboarded = true;
+        c.BusinessType = "Công ty TNHH"; c.Representative = "Nguyễn Thị Trâm"; c.Phone = "0901234567"; c.ContactEmail = "lienhe@abc.vn";
+        SeedData.AddDemoShops(c);
         await db.SaveChangesAsync();
         await SeedData.LoadSampleDataAsync(db, c.Id);
     }

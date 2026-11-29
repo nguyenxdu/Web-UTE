@@ -175,6 +175,23 @@ table.t{width:100%;border-collapse:collapse;font-size:14px;background:#fff}
 .drop:hover,.drop.over{background:var(--p-100);border-color:var(--p)}
 .drop svg{width:40px;height:40px;color:var(--p)}
 .footer-bar{display:flex;justify-content:space-between;gap:12px;padding-top:8px}
+.g2c{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.pcard{display:flex;align-items:center;justify-content:space-between;gap:12px;border:2px solid var(--line);border-radius:var(--r);padding:16px 18px;background:#fff;cursor:pointer;transition:border-color .2s,box-shadow .2s}
+.pcard:hover{border-color:var(--p-300)}
+.pcard.on{border-color:var(--p);box-shadow:0 0 0 4px var(--p-100)}
+.pcard input{width:20px;height:20px;accent-color:var(--p)}
+.pmark{width:30px;height:30px;border-radius:9px;display:inline-grid;place-items:center;font-weight:800;color:#fff;flex:none}
+.pmark.SHO{background:var(--sho)} .pmark.TTK{background:var(--ttk)} .pmark.LAZ{background:var(--laz)}
+.ms{position:relative}
+.ms summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff;cursor:pointer;font-size:13.5px;min-height:36px}
+.ms summary::-webkit-details-marker{display:none}
+.ms[open] summary{border-color:var(--p-600);box-shadow:0 0 0 3px var(--p-100)}
+.ms-pop{position:absolute;z-index:15;left:0;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh-2);max-height:260px;overflow:auto;padding:4px;min-width:240px}
+.ms-pop label{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;cursor:pointer;font-size:13.5px}
+.ms-pop label:hover{background:var(--p-50)}
+.ms-pop input[type=checkbox]{accent-color:var(--p)}
+.addrow{width:100%;margin-top:12px;border:2px dashed var(--p-200);background:var(--p-50);color:var(--p-700);border-radius:12px;padding:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+.addrow:hover{border-color:var(--p);background:var(--p-100)}
 
 /* Auth */
 .auth{min-height:100vh;display:grid;grid-template-columns:1.1fr 1fr}

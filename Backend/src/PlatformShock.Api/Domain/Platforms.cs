@@ -52,6 +52,63 @@ public static class Platforms
     }
 }
 
+/// <summary>Loại hình kinh doanh (bước Thông tin công ty). Hộ kinh doanh/cá nhân chịu thuế khấu trừ 1% GTGT + 0,5% TNCN.</summary>
+public static class BusinessTypes
+{
+    public const string Household = "Hộ kinh doanh / Cá nhân";
+    public static readonly string[] All = [Household, "Công ty TNHH", "Công ty cổ phần", "Doanh nghiệp tư nhân"];
+    public static bool IsHousehold(string? t) => t is null || t == Household || t.StartsWith("Hộ", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Loại gian hàng: Mall (Shopee Mall / TikTok Mall / LazMall) hoặc shop thường.</summary>
+public static class ShopTypes
+{
+    public const string Mall = "mall";
+    public const string Normal = "normal";
+    public static bool IsValid(string? t) => t is Mall or Normal;
+}
+
+public static class CompanyStatus
+{
+    public const string Active = "active";
+    public const string Locked = "locked";
+}
+
+/// <summary>
+/// Danh mục ngành hàng cấp 1 chuẩn (theo bảng phí cố định của Shopee / TikTok Shop / Lazada).
+/// Dùng làm lựa chọn "Ngành hàng" khi khai báo shop và để tra phí theo danh mục.
+/// </summary>
+public static class Categories
+{
+    public static readonly string[] Level1 =
+    [
+        "Vẻ đẹp", "Sức khỏe", "Thời trang, giày dép, túi xách", "Mẹ, em bé và các con", "Nhà cửa và sinh hoạt",
+        "Thiết bị gia dụng", "Thực phẩm và đồ uống", "Chăm sóc thú cưng", "Thể thao và hoạt động ngoài trời",
+        "Sách và văn phòng phẩm", "Điện thoại và máy tính bảng", "Máy tính xách tay và máy tính để bàn",
+        "Phụ kiện điện thoại và máy tính", "Âm thanh", "Máy ảnh và máy bay không người lái", "Trò chơi và máy chơi game",
+        "Các hạng mục khác",
+    ];
+
+    /// <summary>Đoán danh mục cấp 1 từ tên ngành tự đặt ("Mỹ phẩm" → "Vẻ đẹp").</summary>
+    public static string Guess(string name)
+    {
+        var n = name.Trim().ToLowerInvariant();
+        var exact = Level1.FirstOrDefault(c => c.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact;
+        (string Key, string Cat)[] map =
+        [
+            ("mỹ phẩm", "Vẻ đẹp"), ("làm đẹp", "Vẻ đẹp"), ("son", "Vẻ đẹp"), ("thời trang", "Thời trang, giày dép, túi xách"),
+            ("giày", "Thời trang, giày dép, túi xách"), ("túi", "Thời trang, giày dép, túi xách"), ("mẹ", "Mẹ, em bé và các con"),
+            ("bé", "Mẹ, em bé và các con"), ("nhà cửa", "Nhà cửa và sinh hoạt"), ("đời sống", "Nhà cửa và sinh hoạt"),
+            ("gia dụng", "Thiết bị gia dụng"), ("thực phẩm", "Thực phẩm và đồ uống"), ("thú cưng", "Chăm sóc thú cưng"),
+            ("thể thao", "Thể thao và hoạt động ngoài trời"), ("sách", "Sách và văn phòng phẩm"), ("điện thoại", "Điện thoại và máy tính bảng"),
+            ("laptop", "Máy tính xách tay và máy tính để bàn"), ("điện tử", "Phụ kiện điện thoại và máy tính"), ("âm thanh", "Âm thanh"),
+            ("máy ảnh", "Máy ảnh và máy bay không người lái"), ("game", "Trò chơi và máy chơi game"), ("sức khỏe", "Sức khỏe"),
+        ];
+        return map.FirstOrDefault(m => n.Contains(m.Key)).Cat ?? "Các hạng mục khác";
+    }
+}
+
 /// <summary>Các nhóm chính sách được theo dõi (Bước 6 trong flow).</summary>
 public static class PolicyGroups
 {

@@ -11,7 +11,11 @@ public sealed record ImportResult(
     List<Sku> Skus,
     List<ColumnMapping> Mapping,
     List<string> Warnings,
-    List<string> MissingRequired);
+    List<string> MissingRequired)
+{
+    /// <summary>Mã sản phẩm trên sàn (nếu file có cột), theo mã SKU nội bộ.</summary>
+    public Dictionary<string, string> PlatformSkus { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+}
 
 /// <summary>Cột trên file của sàn → trường chuẩn của hệ thống.</summary>
 public sealed record ColumnMapping(string SourceColumn, string Field);
@@ -29,6 +33,7 @@ public static class SkuImporter
         ["platform"] = ["platform", "san", "kenh", "channel", "marketplace"],
         ["shop_code"] = ["shop_code", "ma shop", "shop", "shop id", "gian hang"],
         ["sku"] = ["sku", "ma sku", "seller sku", "sku nguoi ban", "ma san pham", "product sku"],
+        ["ma_tren_san"] = ["ma_tren_san", "ma tren san", "platform sku", "platform_sku", "item id", "product id"],
         ["ten_san_pham"] = ["ten_san_pham", "ten san pham", "product name", "ten", "name"],
         ["nganh"] = ["nganh", "nganh hang", "category", "industry"],
         ["gia_ban"] = ["gia_ban", "gia ban", "gia uu dai", "special price", "price", "selling price"],
@@ -48,9 +53,13 @@ public static class SkuImporter
     public static readonly string[] Required = ["sku", "gia_ban", "gia_von"];
 
     public static readonly string TemplateHeader =
-        "platform,shop_code,sku,ten_san_pham,nganh,gia_ban,gia_von,phi_van_chuyen,chi_phi_dong_goi,chi_phi_quang_cao,voucher,ton_kho,so_luong_nhap,so_luong_ban,ty_le_hoan,ty_le_huy";
+        "platform,shop_code,sku,ten_san_pham,nganh,gia_ban,gia_von,phi_van_chuyen,chi_phi_dong_goi,chi_phi_quang_cao,voucher,ton_kho,so_luong_nhap,so_luong_ban,ty_le_hoan,ty_le_huy,ma_tren_san";
 
-    public static ImportResult Import(List<string[]> table, int companyId, IReadOnlyCollection<string> industryCodes)
+    /// <param name="industryNames">mã → tên ngành, để nhận diện cột "ngành" ghi bằng tên.</param>
+    /// <param name="forcePlatform">file của một shop: mọi dòng tính cho sàn này (bỏ qua cột sàn).</param>
+    /// <param name="fallbackIndustry">ngành mặc định khi không nhận diện được (VD ngành đầu tiên của shop).</param>
+    public static ImportResult Import(List<string[]> table, int companyId, IReadOnlyCollection<string> industryCodes,
+        IReadOnlyDictionary<string, string>? industryNames = null, string? forcePlatform = null, string? fallbackIndustry = null)
     {
         var warnings = new List<string>();
         if (table.Count < 2) return new ImportResult(0, [], [], ["File không có dòng dữ liệu."], [.. Required]);
@@ -75,6 +84,7 @@ public static class SkuImporter
 
         // 2) Đọc từng dòng, gộp theo SKU
         var byCode = new Dictionary<string, Sku>(StringComparer.OrdinalIgnoreCase);
+        var platformSkus = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var r = 1; r < table.Count; r++)
         {
             var row = table[r];
@@ -85,7 +95,11 @@ public static class SkuImporter
             if (!(price > 0)) { warnings.Add($"Dòng {r + 1} ({code}): giá bán không hợp lệ – bỏ qua."); continue; }
             if (double.IsNaN(cost) || cost < 0) { warnings.Add($"Dòng {r + 1} ({code}): thiếu giá vốn – dữ liệu chưa đủ để tính lợi nhuận, bỏ qua."); continue; }
 
-            var platform = Platforms.Normalize(Get(row, "platform")) ?? Platforms.Normalize(Get(row, "shop_code").Split('-').ElementAtOrDefault(2));
+            var shopCode = Get(row, "shop_code").Split('-');
+            var platform = forcePlatform
+                           ?? Platforms.Normalize(Get(row, "platform"))
+                           ?? Platforms.Normalize(shopCode.Length >= 4 ? shopCode[2] : shopCode.ElementAtOrDefault(1)); // ABC-NGB-SHO-001 hoặc ABC-SHO-001
+            if (Get(row, "ma_tren_san") is { Length: > 0 } psku) platformSkus.TryAdd(code, psku);
             var sold = (int)Math.Max(0, Zero(Num(row, "so_luong_ban")));
             if (!byCode.TryGetValue(code, out var sku))
             {
@@ -94,7 +108,7 @@ public static class SkuImporter
                     CompanyId = companyId,
                     Code = code,
                     Name = Get(row, "ten_san_pham") is { Length: > 0 } n ? n : code,
-                    Industry = DetectIndustry(Get(row, "nganh"), Get(row, "shop_code"), code, industryCodes),
+                    Industry = DetectIndustry(Get(row, "nganh"), Get(row, "shop_code"), code, industryCodes, industryNames, fallbackIndustry),
                     Price = price,
                     Cost = cost,
                     Ship = Zero(Num(row, "phi_van_chuyen")),
@@ -116,18 +130,25 @@ public static class SkuImporter
             }
             sku.Sold[platform] += sold;
         }
-        return new ImportResult(table.Count - 1, [.. byCode.Values], mapping, warnings, []);
+        return new ImportResult(table.Count - 1, [.. byCode.Values], mapping, warnings, []) { PlatformSkus = platformSkus };
     }
 
-    /// <summary>Ngành: cột "nganh" → phần ngành trong mã shop (ABC-NGB-SHO-001) → tiền tố SKU (NGB-...) → ngành đầu tiên.</summary>
-    static string DetectIndustry(string nganh, string shopCode, string sku, IReadOnlyCollection<string> codes)
+    /// <summary>
+    /// Ngành: cột "nganh" (mã hoặc tên) → phần ngành trong mã shop (ABC-NGB-SHO-001) → tiền tố SKU (NGB-...)
+    /// → ngành mặc định của shop → ngành đầu tiên.
+    /// </summary>
+    static string DetectIndustry(string nganh, string shopCode, string sku, IReadOnlyCollection<string> codes,
+        IReadOnlyDictionary<string, string>? names, string? fallback)
     {
         foreach (var candidate in new[] { nganh, shopCode.Split('-').ElementAtOrDefault(1) ?? "", sku.Split('-')[0] })
         {
             var hit = codes.FirstOrDefault(c => c.Equals(candidate.Trim(), StringComparison.OrdinalIgnoreCase));
             if (hit is not null) return hit;
         }
-        return codes.FirstOrDefault() ?? "NGA";
+        if (names is not null && nganh.Length > 0 &&
+            names.FirstOrDefault(kv => kv.Value.Equals(nganh.Trim(), StringComparison.OrdinalIgnoreCase)).Key is { } byName)
+            return byName;
+        return fallback is not null && codes.Contains(fallback) ? fallback : codes.FirstOrDefault() ?? "NGA";
     }
 
     static double Zero(double v) => double.IsNaN(v) ? 0 : v;

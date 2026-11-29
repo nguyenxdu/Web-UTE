@@ -72,32 +72,51 @@ public class UiFlowTests : IAsyncLifetime
         await _page.FillAsync("#password", "secret12");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Tạo tài khoản" }).ClickAsync();
 
-        // ---- Onboarding B1: thông tin công ty ----
+        // ---- Onboarding B1: thông tin công ty (loại hình kinh doanh bắt buộc) ----
         await _page.WaitForURLAsync("**/#/onboarding/1");
+        await Expect("Trường bắt buộc");
         await _page.FillAsync("#co-code", "TUI");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
-        // B2: ngành hàng – thêm ngành, tăng shop
+        await Toast("Vui lòng chọn loại hình kinh doanh");
+        await _page.SelectOptionAsync("#co-type", "Công ty TNHH");
+        await _page.FillAsync("#co-rep", "Nguyễn Văn Kiểm");
+        await _page.FillAsync("#co-phone", "0901234567");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
+
+        // B2: thông tin kinh doanh – chọn sàn, số shop, loại shop, tên, nhiều ngành hàng
         await _page.WaitForURLAsync("**/#/onboarding/2");
-        await Expect("TUI-NGA-SHO-001");
-        await _page.GetByRole(AriaRole.Button, new() { Name = "Thêm ngành hàng" }).ClickAsync();
-        await Toast("Đã thêm ngành hàng NGC");
-        await _page.Locator(".ind-card").Nth(2).GetByRole(AriaRole.Button, new() { Name = "Thêm shop" }).First.ClickAsync();
-        await Expect("TUI-NGC-SHO-002");
+        await _page.GetByLabel("Chọn sàn Shopee").CheckAsync();
+        await _page.GetByLabel("Số lượng shop Shopee").SelectOptionAsync("2");
+        await Expect("TUI-SHO-002");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Thêm sàn khác" }).ClickAsync(); // thêm TikTok Shop
+        await Expect("TUI-TTK-001");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
-        // B3: kết nối – chưa kết nối thì không cho qua
+        await Toast("chưa chọn ngành hàng");
+        for (var i = 0; i < 3; i++)
+        {
+            await _page.GetByLabel("Tên shop").Nth(i).FillAsync($"TUI shop {i + 1}");
+            var ms = _page.Locator(".ms").Nth(i);
+            await ms.Locator("summary").ClickAsync();
+            await ms.GetByLabel(i == 1 ? "Mỹ phẩm" : "Thời trang", new() { Exact = true }).CheckAsync();
+            await ms.Locator("summary").ClickAsync();
+        }
+        await _page.GetByLabel("Loại shop").Nth(1).SelectOptionAsync("mall");
+        await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
+
+        // B3: nhập dữ liệu theo từng shop – chưa có dữ liệu thì không cho qua
         await _page.WaitForURLAsync("**/#/onboarding/3");
+        await Expect("TUI-TTK-001");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
-        await Toast("Hãy kết nối gian hàng");
-        await _page.GetByRole(AriaRole.Button, new() { Name = "Kết nối tất cả bằng file mẫu" }).ClickAsync();
-        await Expect("Đã kết nối");
-        await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
-        // B4: dữ liệu mẫu
-        await _page.WaitForURLAsync("**/#/onboarding/4");
+        await Toast("Hãy tải lên dữ liệu gian hàng");
+        var shopCsv = "sku,ten_san_pham,gia_ban,gia_von,so_luong_ban\nNGA-OB-01,Áo onboarding,150000,70000,30\n";
+        await _page.GetByLabel("Tải file TUI-SHO-001").SetInputFilesAsync(new FilePayload { Name = "shop1.csv", MimeType = "text/csv", Buffer = Encoding.UTF8.GetBytes(shopCsv) });
+        await Toast("Đã tải dữ liệu TUI-SHO-001: 1 SKU");
+        await Expect("shop1.csv · 1 SKU");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Dùng dữ liệu mẫu" }).ClickAsync();
         await Toast("Đã nạp dữ liệu mẫu");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Tiếp tục" }).ClickAsync();
-        // B5: hoàn tất
-        await _page.WaitForURLAsync("**/#/onboarding/5");
+        // B4: hoàn tất
+        await _page.WaitForURLAsync("**/#/onboarding/4");
         await _page.GetByRole(AriaRole.Button, new() { Name = "Vào Dashboard" }).ClickAsync(new() { Timeout = 20000 });
 
         // ---- Dashboard (M4) ----
